@@ -25,6 +25,19 @@ export function isUuidString(value?: string | null): boolean {
   return Boolean(value && UUID_REGEX.test(value.trim()))
 }
 
+function toDateOnlyString(raw?: string | Date | null): string | undefined {
+  if (!raw) return undefined
+  const str = String(raw).trim()
+  if (!str) return undefined
+  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str
+  const d = new Date(str)
+  if (Number.isNaN(d.getTime())) return str.slice(0, 10)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, "0")
+  const day = String(d.getDate()).padStart(2, "0")
+  return `${y}-${m}-${day}`
+}
+
 export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractProject {
   const checklistRaw = (dto.kickoff_checklist || {}) as Partial<PreKickoffChecklist>
   const handoverRaw = (dto.handover || {}) as Record<string, unknown>
@@ -54,8 +67,14 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
         }))
       : []
 
-    const rawDisbursedAt = (s as unknown as { bonus_disbursed_at?: string | null })
-      .bonus_disbursed_at
+    const rawScopeExtra = s as unknown as {
+      due_date?: string | null
+      accepted_date?: string | null
+      last_check_date?: string | null
+      pm_note?: string | null
+      blocker_note?: string | null
+      bonus_disbursed_at?: string | null
+    }
 
     return {
       id: s.scope_item_id || `scope-${idx}`,
@@ -74,6 +93,11 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
       actualMandays: Number(s.actual_mandays || 0),
       supportMandays: Number(s.support_mandays || 0),
       progressPercent: Number(s.progress_percent || 0),
+      dueDate: toDateOnlyString(rawScopeExtra.due_date),
+      acceptedDate: toDateOnlyString(rawScopeExtra.accepted_date),
+      lastCheckDate: toDateOnlyString(rawScopeExtra.last_check_date),
+      pmNote: rawScopeExtra.pm_note || undefined,
+      blockerNote: rawScopeExtra.blocker_note || undefined,
       status:
         s.execution_status === "BLOCKED"
           ? "DELAYED"
@@ -84,7 +108,7 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
         s.bonus_paid_amount !== null && s.bonus_paid_amount !== undefined
           ? Number(s.bonus_paid_amount)
           : undefined,
-      bonusDisbursedAt: rawDisbursedAt ? String(rawDisbursedAt).slice(0, 10) : undefined,
+      bonusDisbursedAt: toDateOnlyString(rawScopeExtra.bonus_disbursed_at),
       progressLogs,
     }
   })
@@ -118,7 +142,7 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
       vatAmount:
         Number(inst.vat_taxable_base_amount || 0) + Number(inst.vat_tax_amount || 0),
       nonVatAmount: Number(inst.non_vat_base_amount || 0),
-      dueDate: inst.due_date ? String(inst.due_date).slice(0, 10) : "",
+      dueDate: toDateOnlyString(inst.due_date) || "",
       linkedMilestoneId: linkedIds[0],
       linkedMilestoneIds: linkedIds,
       triggerMilestoneName: linkedLabels
@@ -126,12 +150,10 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
         : "Theo tiến độ hợp đồng",
       paymentStatus:
         (inst.payment_status as PaymentInstallment["paymentStatus"]) || "PENDING",
-      paidDate: rawInst.paid_date ? String(rawInst.paid_date).slice(0, 10) : undefined,
+      paidDate: toDateOnlyString(rawInst.paid_date),
       vatInvoiceStatus: normalizedVatStatus,
       vatInvoiceNumber: inst.vat_invoice_number || undefined,
-      vatInvoiceDate: rawInst.vat_issued_date
-        ? String(rawInst.vat_issued_date).slice(0, 10)
-        : undefined,
+      vatInvoiceDate: toDateOnlyString(rawInst.vat_issued_date),
       vatInvoiceFileUrl: rawInst.vat_invoice_file_url || undefined,
     }
   })
@@ -175,11 +197,12 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
     const rawSt = String(exp.status || "PENDING_REIMBURSE")
     return {
       id: String(exp.expense_id || `exp-${idx}`),
-      date: String(exp.expense_date || "").slice(0, 10),
+      date: toDateOnlyString(exp.expense_date as string | Date | undefined) || "",
       category: (exp.category as AmExpenseCategory) || "OTHER",
       description: String(exp.description || ""),
       milestoneCode: exp.scope_item_id ? scopeMap.get(String(exp.scope_item_id))?.code : undefined,
       amountVnd: Number(exp.amount_vnd || 0),
+      receiptUrl: exp.receipt_url ? String(exp.receipt_url) : undefined,
       status:
         rawSt === "REIMBURSED"
           ? "REIMBURSED"
@@ -196,13 +219,21 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
       docType === "CONTRACT_SCAN" || docType === "SCOPE_SRS" || docType === "CLIENT_INPUT"
         ? docType
         : "OTHER"
+    const fileId = doc.file_id ? String(doc.file_id) : undefined
+    const docUrl = doc.url
+      ? String(doc.url)
+      : fileId
+        ? `/api/v1/files/${fileId}`
+        : undefined
     return {
       id: String(doc.document_id || `doc-${idx}`),
       fileName: String(doc.title || "Tài liệu"),
-      fileSize: String(doc.file_size || "PDF"),
+      fileSize: String(doc.file_size || "Tài liệu"),
       category,
-      uploadedAt: String(doc.created_at || "").slice(0, 10),
+      uploadedAt: toDateOnlyString(doc.created_at as string | Date | undefined) || "",
       uploadedBy: String(doc.uploaded_by_name || "Hệ thống"),
+      url: docUrl,
+      fileId,
     }
   })
 
@@ -212,9 +243,9 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
     projectName: dto.name || "",
     customerId: dto.customer_id || "",
     customerName: dto.customer_name || "Khách hàng",
-    signedDate: String(dto.signed_date || dto.start_date || "").slice(0, 10),
-    startDate: String(dto.start_date || "").slice(0, 10),
-    expectedEndDate: String(dto.end_date || "").slice(0, 10),
+    signedDate: toDateOnlyString(dto.signed_date || dto.start_date) || "",
+    startDate: toDateOnlyString(dto.start_date) || "",
+    expectedEndDate: toDateOnlyString(dto.end_date) || "",
     amOwner: dto.am_name || "AM Phụ trách",
     pmOwner: dto.pm_name || "PM Dự án",
     phase: (dto.phase as ProjectPhase) || "PRE_PROJECT",

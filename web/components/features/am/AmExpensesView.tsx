@@ -3,9 +3,13 @@
 import * as React from "react"
 import {
   IconCheck,
+  IconDownload,
   IconEdit,
+  IconPaperclip,
   IconPlus,
   IconSearch,
+  IconUpload,
+  IconX,
 } from "@tabler/icons-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -33,6 +37,8 @@ import {
   usePatchApiV1AmExpensesIdStatus,
   usePostApiV1AmExpenses,
 } from "@/lib/api/generated/am-expenses/am-expenses"
+import { usePatchApiV1ContractsId } from "@/lib/api/generated/contracts/contracts"
+import { usePostApiV1FilesUpload } from "@/lib/api/generated/files/files"
 import { isUuidString } from "@/lib/api/contract-mapper"
 import {
   useWorkspaceContracts,
@@ -44,6 +50,8 @@ import {
   calculateContractMetrics,
   ContractProject,
 } from "@/lib/mock/am-types"
+import { exportToCsv, ExportColumn } from "@/lib/utils/export-utils"
+import { formatDateVi } from "@/lib/utils/format-date"
 import { cn } from "@/lib/utils"
 
 const CATEGORY_LABELS: Record<
@@ -95,6 +103,9 @@ export function AmExpensesView() {
 
   const createExpenseMutation = usePostApiV1AmExpenses()
   const updateExpenseStatusMutation = usePatchApiV1AmExpensesIdStatus()
+  const updateContractMutation = usePatchApiV1ContractsId()
+  const uploadReceiptMutation = usePostApiV1FilesUpload()
+  const receiptInputRef = React.useRef<HTMLInputElement | null>(null)
 
   const { formatMoney, openContractDetail } = useWorkspaceUi()
 
@@ -124,9 +135,20 @@ export function AmExpensesView() {
   const [expDate, setExpDate] = React.useState(
     new Date().toISOString().slice(0, 10)
   )
-  const [expMilestoneCode, setExpMilestoneCode] = React.useState("M1")
+  const [expScopeItemId, setExpScopeItemId] = React.useState("GENERAL")
   const [expAmountVnd, setExpAmountVnd] = React.useState("180000")
   const [expDescription, setExpDescription] = React.useState("")
+  const [expReceiptUrl, setExpReceiptUrl] = React.useState("")
+  const [expReceiptName, setExpReceiptName] = React.useState("")
+
+  const selectedExpContract = React.useMemo(
+    () => contracts.find((c) => c.id === expContractId) || null,
+    [contracts, expContractId]
+  )
+
+  React.useEffect(() => {
+    setExpScopeItemId("GENERAL")
+  }, [expContractId])
 
   const filteredContracts = React.useMemo(() => {
     return contracts.filter((c) => {
@@ -189,12 +211,61 @@ export function AmExpensesView() {
     [allExpenseRows]
   )
 
-  const handleSaveAdvance = () => {
+  const handleSaveAdvance = async () => {
     if (!editingAdvanceContract) return
-    toast.info(
-      "Hạn mức tạm ứng AM được quản trị cố định theo cấu hình hợp đồng trên PostgreSQL"
-    )
-    setEditingAdvanceContract(null)
+    const amt = Math.max(0, Math.round(Number(advanceDraftVnd) || 0))
+    if (!canQueryRealApi || !isUuidString(editingAdvanceContract.id)) {
+      toast.error("Mã hợp đồng không hợp lệ")
+      return
+    }
+    try {
+      await updateContractMutation.mutateAsync({
+        id: editingAdvanceContract.id,
+        data: { am_advance_amount: amt },
+      })
+      queryClient.invalidateQueries({ queryKey: ["/api/v1/contracts"] })
+      queryClient.invalidateQueries({
+        queryKey: [`/api/v1/contracts/${editingAdvanceContract.id}`],
+      })
+      toast.success(
+        `Đã cập nhật hạn mức tạm ứng cho ${editingAdvanceContract.contractCode} thành ${formatMoney(amt)}!`
+      )
+      setEditingAdvanceContract(null)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+          "Không thể lưu hạn mức tạm ứng AM"
+      )
+    }
+  }
+
+  const handleUploadReceiptFile = async (file: File) => {
+    if (!canQueryRealApi) return
+    try {
+      const res = await uploadReceiptMutation.mutateAsync({
+        data: {
+          file,
+          contract_id: isUuidString(expContractId) ? expContractId : undefined,
+          category: "INVOICE",
+        },
+      })
+      const fileData = res?.data
+      const url =
+        fileData?.url ||
+        (fileData?.file_id ? `/api/v1/files/${fileData.file_id}` : "")
+      if (!url) {
+        toast.error("Tải ảnh lên thành công nhưng thiếu đường dẫn lưu trữ")
+        return
+      }
+      setExpReceiptUrl(url)
+      setExpReceiptName(file.name)
+      toast.success(`Đã tải biên lai "${file.name}"!`)
+    } catch {
+      toast.error("Không thể tải ảnh hóa đơn / biên lai (Ảnh/PDF ≤ 15MB)")
+    }
   }
 
   const handleCreateExpense = async () => {
@@ -214,21 +285,18 @@ export function AmExpensesView() {
     }
 
     try {
-      const targetContract = contracts.find((c) => c.id === expContractId)
-      const matchedScope = targetContract?.scopeItems.find(
-        (s) => s.code === expMilestoneCode || s.id === expMilestoneCode
-      )
       await createExpenseMutation.mutateAsync({
         data: {
           contract_id: expContractId,
           scope_item_id:
-            matchedScope && isUuidString(matchedScope.id)
-              ? matchedScope.id
+            expScopeItemId !== "GENERAL" && isUuidString(expScopeItemId)
+              ? expScopeItemId
               : null,
           expense_date: expDate,
           category: expCategory as never,
           description: expDescription.trim(),
           amount_vnd: amt,
+          receipt_url: expReceiptUrl || null,
         },
       })
       queryClient.invalidateQueries({ queryKey: ["/api/v1/contracts"] })
@@ -238,10 +306,49 @@ export function AmExpensesView() {
       queryClient.invalidateQueries({ queryKey: ["/api/v1/am-expenses"] })
       toast.success("Đã ghi nhận khoản chi AM vào cơ sở dữ liệu!")
       setExpDescription("")
+      setExpReceiptUrl("")
+      setExpReceiptName("")
       setAddExpenseOpen(false)
     } catch {
       toast.error("Không thể lưu khoản chi AM lên máy chủ")
     }
+  }
+
+  const handleExportExpensesCsv = () => {
+    if (allExpenseRows.length === 0) {
+      toast.info("Không có khoản chi nào để xuất CSV")
+      return
+    }
+    const rows = allExpenseRows.map(({ contract, expense }) => {
+      const catInfo = CATEGORY_LABELS[expense.category] || CATEGORY_LABELS.OTHER
+      return {
+        status: expense.status === "REIMBURSED" ? "Đã hoàn ứng" : "Chờ KT quyết toán",
+        date: formatDateVi(expense.date),
+        contractCode: contract.contractCode,
+        projectName: contract.projectName,
+        milestoneCode: expense.milestoneCode || "Chung toàn dự án",
+        category: catInfo.label,
+        description: expense.description,
+        createdBy: expense.createdBy || contract.amOwner || user?.full_name || "AM",
+        amountVnd: expense.amountVnd,
+        receiptUrl: expense.receiptUrl || "",
+      }
+    })
+    const columns: ExportColumn[] = [
+      { header: "STT", key: "stt" },
+      { header: "Trạng thái", key: "status" },
+      { header: "Ngày chi", key: "date" },
+      { header: "Mã HĐ", key: "contractCode" },
+      { header: "Tên Dự án", key: "projectName" },
+      { header: "Mốc liên quan", key: "milestoneCode" },
+      { header: "Hạng mục", key: "category" },
+      { header: "Nội dung chi tiết", key: "description" },
+      { header: "Người chi", key: "createdBy" },
+      { header: "Số tiền (VNĐ)", key: "amountVnd" },
+      { header: "Chứng từ đính kèm", key: "receiptUrl" },
+    ]
+    exportToCsv(rows, columns, "chi_phi_cong_tac_am", "SO CHI TIET CHI PHI CONG TAC AM")
+    toast.success(`Đã xuất ${rows.length} khoản chi AM ra file Excel / CSV!`)
   }
 
   const handleToggleExpenseStatus = async (
@@ -329,6 +436,16 @@ export function AmExpensesView() {
           </Select>
 
           <Button
+            type="button"
+            variant="outline"
+            onClick={handleExportExpensesCsv}
+            className="h-9 px-3.5 text-sm font-medium border-slate-200 bg-white text-slate-700 hover:bg-slate-50 gap-1.5 rounded-lg"
+          >
+            <IconDownload className="size-4" />
+            <span className="hidden sm:inline">Xuất Excel / CSV</span>
+          </Button>
+
+          <Button
             onClick={() => setAddExpenseOpen(true)}
             className="h-9 px-4 text-sm font-medium bg-primary hover:bg-primary/90 text-primary-foreground gap-1.5 rounded-lg"
           >
@@ -342,12 +459,12 @@ export function AmExpensesView() {
       {/* TABLE 1: ĐỐI SOÁT QUỸ TẠM ỨNG AM THEO DỰ ÁN (3 CHỈ SỐ RÕ RÀNG)      */}
       {/* =================================================================== */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-semibold text-white">
               1. Bảng Đối Soát Quỹ Tạm Ứng Công Tác AM Theo Dự Án
             </h2>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-blue-100/90 mt-1">
               Công thức đối soát Kế toán: (1) Tiền công ty cấp tạm ứng trước − (2) Tổng AM đã thực chi = (3) Số dư còn lại (hoặc Công ty cần hoàn ứng thêm cho AM)
             </p>
           </div>
@@ -373,7 +490,7 @@ export function AmExpensesView() {
                   3. Số dư còn lại / Cần hoàn thêm
                 </th>
                 <th className="py-3 px-3 font-medium">Trạng thái đối soát</th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
                   Cập nhật Tạm ứng
                 </th>
               </tr>
@@ -392,17 +509,20 @@ export function AmExpensesView() {
                     <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
                       {contract.contractCode}
                     </td>
-                    <td className="py-3.5 px-3">
+                    <td className="py-3.5 px-3 max-w-[210px]">
                       <button
                         type="button"
                         onClick={() => openContractDetail(contract.id)}
-                        className="font-semibold text-slate-900 hover:underline"
+                        title={contract.projectName}
+                        className="font-semibold text-slate-900 hover:underline truncate block max-w-full text-left"
                       >
                         {contract.projectName}
                       </button>
                     </td>
-                    <td className="py-3.5 px-3 text-slate-600">
-                      {contract.customerName}
+                    <td className="py-3.5 px-3 text-slate-600 max-w-[170px]">
+                      <div className="truncate" title={contract.customerName}>
+                        {contract.customerName}
+                      </div>
                     </td>
                     <td className="py-3.5 px-3 text-center tabular-nums text-slate-600">
                       {(contract.amExpenses || []).length}
@@ -434,10 +554,11 @@ export function AmExpensesView() {
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 pl-3 pr-5 text-right">
+                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={contract.phase === "CLOSED"}
                         className="h-8 px-2.5 text-xs border-slate-200 text-slate-700 gap-1"
                         onClick={() => {
                           setEditingAdvanceContract(contract)
@@ -460,12 +581,12 @@ export function AmExpensesView() {
       {/* TABLE 2: SỔ CHI TIẾT CÁC KHOẢN CHI AM (TAXI, SHIP, TIẾP KHÁCH...)    */}
       {/* =================================================================== */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <h2 className="text-base font-semibold text-slate-900">
+            <h2 className="text-base font-semibold text-white">
               2. Sổ Chi Tiết Các Khoản Thực Chi Của AM (Taxi, Ship, Tiếp Khách...)
             </h2>
-            <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+            <span className="rounded-md bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white">
               {allExpenseRows.length} chứng từ
             </span>
           </div>
@@ -473,7 +594,7 @@ export function AmExpensesView() {
             size="sm"
             variant="outline"
             onClick={() => setAddExpenseOpen(true)}
-            className="h-8 text-xs border-slate-200 text-slate-700 gap-1"
+            className="h-8 text-xs bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold gap-1"
           >
             <IconPlus className="size-3.5" />
             Thêm khoản chi
@@ -489,12 +610,12 @@ export function AmExpensesView() {
                 <th className="py-3 px-3 font-medium">Dự án</th>
                 <th className="py-3 px-3 font-medium">Mốc liên quan</th>
                 <th className="py-3 px-3 font-medium">Hạng mục</th>
-                <th className="py-3 px-3 font-medium">Nội dung chi tiết</th>
+                <th className="py-3 px-3 font-medium">Nội dung &amp; Hóa đơn</th>
                 <th className="py-3 px-3 font-medium">Người chi</th>
                 <th className="py-3 px-3 text-right font-medium">
                   Số tiền (VNĐ)
                 </th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
                   Đối soát KT
                 </th>
               </tr>
@@ -524,7 +645,7 @@ export function AmExpensesView() {
                       )}
                     </td>
                     <td className="py-3.5 px-3 tabular-nums text-slate-600">
-                      {expense.date}
+                      {formatDateVi(expense.date)}
                     </td>
                     <td className="py-3.5 px-3 font-mono text-xs text-slate-500">
                       {contract.contractCode}
@@ -537,16 +658,33 @@ export function AmExpensesView() {
                         {catInfo.label}
                       </span>
                     </td>
-                    <td className="py-3.5 px-3 font-medium text-slate-900">
-                      {expense.description}
+                    <td className="py-3.5 px-3 font-medium text-slate-900 max-w-[240px]">
+                      <div className="flex items-center gap-2 max-w-full">
+                        <span className="truncate" title={expense.description}>
+                          {expense.description}
+                        </span>
+                        {expense.receiptUrl && (
+                          <a
+                            href={expense.receiptUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 shrink-0"
+                            title="Xem ảnh hóa đơn / biên lai đính kèm"
+                          >
+                            <IconPaperclip className="size-3" />
+                            <span>Hóa đơn</span>
+                          </a>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-3 text-slate-600">
-                      {expense.createdBy || "AM Thảo"}
+                      {expense.createdBy || contract.amOwner || user?.full_name || "AM"}
                     </td>
                     <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
                       {formatMoney(expense.amountVnd)}
                     </td>
-                    <td className="py-3.5 pl-3 pr-5 text-right">
+                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
                       <Button
                         size="sm"
                         variant="outline"
@@ -590,7 +728,8 @@ export function AmExpensesView() {
               {editingAdvanceContract?.contractCode})
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Nhập tổng số tiền mặt / chuyển khoản công ty đã cấp tạm ứng cho AM Thảo để chi tiêu công tác trong dự án này.
+              Nhập tổng số tiền mặt / chuyển khoản công ty đã cấp tạm ứng cho{" "}
+              {editingAdvanceContract?.amOwner || "AM"} để chi tiêu công tác trong dự án này.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 py-2 text-xs">
@@ -599,10 +738,15 @@ export function AmExpensesView() {
             </Label>
             <Input
               type="number"
+              min={0}
+              step={100000}
               value={advanceDraftVnd}
               onChange={(e) => setAdvanceDraftVnd(e.target.value)}
               className="h-8 text-xs font-mono"
             />
+            <div className="text-[11px] text-slate-500 tabular-nums">
+              = {formatMoney(Math.max(0, Number(advanceDraftVnd) || 0))}
+            </div>
           </div>
           <DialogFooter>
             <Button
@@ -614,10 +758,13 @@ export function AmExpensesView() {
             </Button>
             <Button
               size="sm"
-              onClick={handleSaveAdvance}
+              disabled={updateContractMutation.isPending}
+              onClick={() => void handleSaveAdvance()}
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
-              Lưu hạn mức tạm ứng
+              {updateContractMutation.isPending
+                ? "Đang lưu..."
+                : "Lưu hạn mức tạm ứng"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -685,13 +832,22 @@ export function AmExpensesView() {
                 />
               </div>
               <div>
-                <Label className="text-xs">Mốc liên quan (VD: M1, M2)</Label>
-                <Input
-                  value={expMilestoneCode}
-                  onChange={(e) => setExpMilestoneCode(e.target.value)}
-                  placeholder="M1"
-                  className="h-8 text-xs mt-1"
-                />
+                <Label className="text-xs">Mốc liên quan</Label>
+                <Select value={expScopeItemId} onValueChange={setExpScopeItemId}>
+                  <SelectTrigger className="h-8 text-xs mt-1">
+                    <SelectValue placeholder="Chọn Mốc của dự án" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="GENERAL" className="text-xs">
+                      Chi phí chung toàn dự án
+                    </SelectItem>
+                    {(selectedExpContract?.scopeItems || []).map((s) => (
+                      <SelectItem key={s.id} value={s.id} className="text-xs">
+                        {s.code} — {s.title}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div>
                 <Label className="text-xs">Số tiền thực chi (VNĐ) *</Label>
@@ -712,6 +868,63 @@ export function AmExpensesView() {
                 placeholder="VD: GrabCar đi họp nghiệm thu Mốc M1 tại văn phòng khách hàng..."
                 className="h-8 text-xs mt-1"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs">Ảnh hóa đơn / Biên lai đính kèm</Label>
+              <input
+                ref={receiptInputRef}
+                type="file"
+                accept="image/*,.pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) void handleUploadReceiptFile(f)
+                  e.target.value = ""
+                }}
+              />
+              {expReceiptUrl ? (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50/60 px-2.5 py-1.5 text-xs">
+                  <a
+                    href={expReceiptUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-blue-800 font-medium hover:underline truncate"
+                  >
+                    <IconPaperclip className="size-3.5 shrink-0" />
+                    <span className="truncate">
+                      {expReceiptName || "Hóa đơn đã tải lên"}
+                    </span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpReceiptUrl("")
+                      setExpReceiptName("")
+                    }}
+                    className="text-slate-400 hover:text-rose-600 shrink-0"
+                    title="Gỡ ảnh biên lai"
+                  >
+                    <IconX className="size-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={uploadReceiptMutation.isPending}
+                  onClick={() => receiptInputRef.current?.click()}
+                  className="h-8 text-xs w-full border-dashed border-slate-300 text-slate-700 hover:bg-slate-50 gap-1.5"
+                >
+                  <IconUpload className="size-3.5" />
+                  <span>
+                    {uploadReceiptMutation.isPending
+                      ? "Đang tải ảnh hóa đơn..."
+                      : "Tải ảnh hóa đơn / biên lai (PNG, JPG, PDF)"}
+                  </span>
+                </Button>
+              )}
             </div>
           </div>
 

@@ -78,6 +78,7 @@ export interface AmExpenseItem {
   amountVnd: number
   status: "RECORDED" | "PENDING_REIMBURSE" | "REIMBURSED"
   createdBy?: string
+  receiptUrl?: string
 }
 
 export type ScopeExecutionStatus =
@@ -227,6 +228,8 @@ export interface ProjectDocument {
   category: ProjectDocCategory
   uploadedAt: string
   uploadedBy: string
+  url?: string
+  fileId?: string
 }
 
 export interface ContractProject {
@@ -510,7 +513,11 @@ export function evaluateKickoffChecklist(contract: ContractProject) {
   const hasValidTimeline = Boolean(
     contract.startDate?.trim() && contract.expectedEndDate?.trim()
   )
-  const hasHandoverEstimate = totalHandoverMd > 0
+  const totalEstMd = (contract.scopeItems || []).reduce(
+    (acc, s) => acc + Number(s.estimatedMandays ?? 0),
+    0
+  )
+  const hasHandoverEstimate = totalHandoverMd > 0 || totalEstMd > 0
 
   const cl: PreKickoffChecklist = contract.kickoffChecklist || {
     driveRootCreated: contract.drivePermissionsVerified || hasDriveUrl,

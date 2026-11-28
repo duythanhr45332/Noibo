@@ -60,6 +60,14 @@ class UpdateContract {
       );
     }
 
+    if (payload.am_advance_amount !== undefined && actorRole === ROLES.PM) {
+      throw new ApiError(
+        HttpStatus.FORBIDDEN,
+        'Vai trò PM không có quyền cập nhật số tiền cấp tạm ứng AM',
+        'am_advance_amount'
+      );
+    }
+
     const nextPatch = { ...payload };
     let effectiveBaseContractValue = Number(existing.base_contract_value || 0);
     let effectiveApprovedUpsellValue = Number(existing.approved_upsell_value || 0);
@@ -236,6 +244,8 @@ class UpdateContract {
             sales_commission_amount: existing.sales_commission_amount,
             risk_reserve_percent: existing.risk_reserve_percent,
             standard_manday_rate: existing.standard_manday_rate,
+            am_advance_amount: existing.am_advance_amount,
+            handover: existing.handover,
             bod_allow_kickoff_without_advance: existing.bod_allow_kickoff_without_advance,
           },
           new_values: auditNewValues,

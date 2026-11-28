@@ -428,18 +428,18 @@ export function AuditLogViewer() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.href = url
-    link.download = `nhat-ky-kiem-toan-${new Date().toISOString().slice(0, 10)}.csv`
+    link.download = `lich-su-thay-doi-${new Date().toISOString().slice(0, 10)}.csv`
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
     URL.revokeObjectURL(url)
-    toast.success(`Đã xuất ${sourceRows.length} bản ghi nhật ký kiểm toán ra file CSV!`)
+    toast.success(`Đã xuất ${sourceRows.length} bản ghi lịch sử ra file CSV!`)
   }
 
   if (isAuthLoading) {
     return (
       <div className="p-10 text-center text-sm text-slate-500">
-        Đang kiểm tra quyền truy cập Nhật ký Kiểm toán...
+        Đang kiểm tra quyền truy cập Lịch sử hệ thống...
       </div>
     )
   }
@@ -454,7 +454,7 @@ export function AuditLogViewer() {
               Giới hạn quyền truy cập (BOD / ADMIN / Kế toán)
             </CardTitle>
             <CardDescription>
-              Tài khoản &ldquo;{user?.username}&rdquo; ({user?.role}) không có quyền xem Nhật ký Kiểm toán toàn hệ thống.
+              Tài khoản &ldquo;{user?.username}&rdquo; ({user?.role}) không có quyền xem Lịch sử toàn hệ thống.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex items-center gap-3">
@@ -485,7 +485,7 @@ export function AuditLogViewer() {
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-semibold tracking-tight text-slate-900 flex items-center gap-2">
               <IconHistory className="size-6 text-primary" />
-              Tra cứu Nhật ký Kiểm toán
+              Lịch sử Hoạt động &amp; Thay đổi Dữ liệu
             </h1>
           </div>
           <p className="text-sm text-slate-500 mt-0.5">
@@ -707,8 +707,21 @@ export function AuditLogViewer() {
         </div>
       </div>
 
-      {/* Bảng Nhật ký Kiểm toán */}
+      {/* Bảng Lịch sử Thay đổi */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-bold text-white tracking-tight">
+              Danh Sách Lịch Sử Thay Đổi Dữ Liệu
+            </h2>
+            <span className="rounded-full bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums">
+              {pagination.total} bản ghi
+            </span>
+          </div>
+          <span className="text-xs text-blue-100/90">
+            Bấm vào từng dòng để xem chi tiết so sánh trước / sau (Diff)
+          </span>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -725,19 +738,19 @@ export function AuditLogViewer() {
               {apiAuditQuery.isLoading ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-slate-500">
-                    Đang tải Nhật ký Kiểm toán từ máy chủ...
+                    Đang tải Lịch sử từ máy chủ...
                   </td>
                 </tr>
               ) : apiAuditQuery.isError ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-rose-600 text-sm">
-                    Không thể tải dữ liệu Nhật ký Kiểm toán. Vui lòng kiểm tra kết nối PostgreSQL hoặc bấm Làm mới.
+                    Không thể tải dữ liệu Lịch sử. Vui lòng kiểm tra kết nối PostgreSQL hoặc bấm Làm mới.
                   </td>
                 </tr>
               ) : visibleItems.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-slate-500">
-                    Không có bản ghi kiểm toán nào phù hợp với bộ lọc hiện tại.
+                    Không có bản ghi lịch sử nào phù hợp với bộ lọc hiện tại.
                   </td>
                 </tr>
               ) : (
@@ -868,7 +881,7 @@ export function AuditLogViewer() {
                   </Badge>
                 </div>
                 <SheetTitle className="text-lg font-bold text-slate-900 mt-1.5">
-                  Chi tiết Biến động Kiểm toán
+                  Chi tiết Lịch sử Thay đổi
                 </SheetTitle>
                 <SheetDescription className="text-xs text-slate-500">
                   Thời điểm: <strong className="text-slate-800">{formatDateTimeVi(selectedLog.created_at)}</strong> • Thực hiện bởi:{" "}

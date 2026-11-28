@@ -42,6 +42,15 @@ const payInstallmentSchema = z.object({
   paid_date: z.string().nullable().optional(),
 });
 
+const createInstallmentSchema = z.object({
+  label: z.string().trim().min(2, 'Tên đợt thanh toán tối thiểu 2 ký tự').max(255),
+  percentage: z.coerce.number().min(0).max(100).optional().default(0),
+  amount_total: z.coerce.number().min(1000, 'Số tiền đợt thanh toán phải >= 1.000 VNĐ'),
+  due_date: z.string().nullable().optional(),
+  trigger_type: z.enum(['ADVANCE', 'MILESTONE', 'UPSELL', 'FINAL']).optional().default('MILESTONE'),
+  linked_milestone_ids: z.array(z.string().uuid()).optional().default([]),
+});
+
 const closeProjectSchema = z.object({
   kpi_bonus_split_percent: z.coerce.number().min(0).max(100).default(50),
   handover: z
@@ -110,13 +119,20 @@ class Sprint3Controller {
     try {
       const payload = resolveCrSchema.parse(req.body);
       if (
-        (payload.status === 'APPROVED_UPSELL' || payload.quoted_price_vnd !== undefined) &&
+        (payload.status === 'APPROVED_UPSELL' ||
+          payload.status === 'REJECTED' ||
+          payload.quoted_price_vnd !== undefined) &&
         req.user?.role === ROLES.PM
       ) {
         return res.status(HttpStatus.FORBIDDEN).json({
           success: false,
           data: null,
-          errors: [{ field: 'auth', message: 'PM không có quyền chốt giá hoặc duyệt tiền Upsell' }],
+          errors: [
+            {
+              field: 'auth',
+              message: 'PM không có quyền chốt giá, duyệt hoặc từ chối phụ lục Upsell',
+            },
+          ],
           timestamp: new Date().toISOString(),
         });
       }
@@ -130,6 +146,26 @@ class Sprint3Controller {
         data.quoted_price_vnd = null;
       }
       return res.status(HttpStatus.OK).json({
+        success: true,
+        data,
+        errors: [],
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) return formatZodError(res, error);
+      next(error);
+    }
+  }
+
+  async createInstallment(req, res, next) {
+    try {
+      const payload = createInstallmentSchema.parse(req.body || {});
+      const data = await sprint3Repo.createInstallmentTransaction(
+        req.params.id,
+        payload,
+        req.user?.user_id || null
+      );
+      return res.status(HttpStatus.CREATED).json({
         success: true,
         data,
         errors: [],

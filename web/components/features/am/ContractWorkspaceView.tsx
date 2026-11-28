@@ -7,27 +7,41 @@ import {
   IconBrandGoogleDrive,
   IconCheck,
   IconChecklist,
+  IconCopy,
+  IconDownload,
+  IconEdit,
+  IconExternalLink,
+  IconFileText,
+  IconHistory,
   IconLock,
   IconLockOpen,
   IconPlayerPlay,
   IconPlus,
+  IconReceipt,
   IconRefresh,
+  IconSparkles,
   IconTag,
+  IconTrash,
   IconUpload,
+  IconX,
 } from "@tabler/icons-react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/components/providers/auth-provider"
 import { usePostApiV1FilesUpload } from "@/lib/api/generated/files/files"
+import { useGetApiV1UsersOptions } from "@/lib/api/generated/users/users"
 import {
+  useDeleteApiV1ContractsIdDocumentsDocId,
   useGetApiV1Contracts,
   useGetApiV1ContractsId,
   usePatchApiV1ContractsId,
   usePostApiV1ContractsIdChangeRequests,
   usePostApiV1ContractsIdClose,
+  usePostApiV1ContractsIdDocuments,
   usePostApiV1ContractsIdKickoff,
   usePostApiV1ContractsIdScopeItems,
 } from "@/lib/api/generated/contracts/contracts"
+import { formatDateTimeVi, formatDateVi } from "@/lib/utils/format-date"
 import {
   usePatchApiV1ScopeItemsId,
   usePostApiV1ScopeItemsIdDisburseBonus,
@@ -87,10 +101,18 @@ import {
   getMilestoneFourMetrics,
   getMilestoneFreeSupportUsedMd,
   PreKickoffChecklist,
+  ProjectDocCategory,
   ScopeItem,
   VatCategory,
 } from "@/lib/mock/am-types"
 import { cn } from "@/lib/utils"
+
+const DOC_CATEGORY_LABELS: Record<ProjectDocCategory, string> = {
+  CONTRACT_SCAN: "Bản scan Hợp đồng",
+  SCOPE_SRS: "Phụ lục Scope / SRS",
+  CLIENT_INPUT: "Tài liệu khách gửi",
+  OTHER: "Hồ sơ khác",
+}
 
 const QUICK_TAG_SUGGESTIONS = [
   "Khách khó tính",
@@ -99,13 +121,6 @@ const QUICK_TAG_SUGGESTIONS = [
   "Ưu tiên VIP",
   "Khách hay đổi ý",
   "Chờ tạm ứng",
-]
-
-const PIC_SUGGESTIONS = [
-  "Chị Giang (PM tổng)",
-  "Anh Du (Tech Lead - Foundation)",
-  "Anh Thanh (Đào tạo & UAT)",
-  "Anh Minh (PM)",
 ]
 
 interface ContractWorkspaceViewProps {
@@ -167,7 +182,24 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     canConfirmAccountantOps: canConfirmBonusPayout,
   } = useWorkspaceRole()
   const uploadScanMutation = usePostApiV1FilesUpload()
+  const addDocumentMutation = usePostApiV1ContractsIdDocuments()
+  const deleteDocumentMutation = useDeleteApiV1ContractsIdDocumentsDocId()
   const bbntScanInputRef = React.useRef<HTMLInputElement | null>(null)
+  const docUploadInputRef = React.useRef<HTMLInputElement | null>(null)
+
+  const usersOptionsQuery = useGetApiV1UsersOptions(undefined, {
+    query: { enabled: canQueryRealApi },
+  })
+  const realUserOptions = React.useMemo(() => {
+    const raw = usersOptionsQuery.data?.data || []
+    return raw
+      .filter((u) => Boolean(u.full_name))
+      .map((u) => ({
+        id: u.user_id || u.username || u.full_name || "",
+        name: String(u.full_name || "").trim(),
+        label: `${u.full_name}${u.role ? ` (${u.role})` : ""}`,
+      }))
+  }, [usersOptionsQuery.data])
 
   const { openContractDetail, setActiveScreen, formatMoney } = useWorkspaceUi()
   const roleView: "AM" | "BOD" | "PM" = isPmRole
@@ -203,14 +235,6 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const canApproveChangeRequest =
     !isPmRole && effectiveRole !== "ACCOUNTANT"
 
-  const [handoverOverride, setHandoverOverride] = React.useState<
-    Partial<ContractProject["handover"]>
-  >({})
-
-  React.useEffect(() => {
-    setHandoverOverride({})
-  }, [effectiveId])
-
   const contracts = React.useMemo(() => {
     return (apiContractListQuery.data?.data?.items || []).map(
       mapApiContractSummaryToProject
@@ -224,23 +248,38 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     return null
   }, [isApiContract, apiContractDetailQuery.data])
 
-  const contract = React.useMemo(() => {
-    const base = resolvedRealContract || EMPTY_CONTRACT_SHELL
-    if (Object.keys(handoverOverride).length === 0) return base
-    return {
-      ...base,
-      handover: {
-        ...base.handover,
-        ...handoverOverride,
-      },
-    }
-  }, [resolvedRealContract, handoverOverride])
+  const contract = resolvedRealContract || EMPTY_CONTRACT_SHELL
 
-  const handleUpdateHandoverDraft = React.useCallback(
-    (patch: Partial<ContractProject["handover"]>) => {
-      setHandoverOverride((prev) => ({ ...prev, ...patch }))
+  const handlePersistHandoverPatch = React.useCallback(
+    async (patch: Partial<ContractProject["handover"]>, successMsg?: string) => {
+      if (!isApiContract || contract.phase === "CLOSED") return
+      const nextHandover = {
+        ...contract.handover,
+        ...patch,
+      }
+      try {
+        await updateContractMutation.mutateAsync({
+          id: contract.id,
+          data: { handover: nextHandover },
+        })
+        queryClient.invalidateQueries({ queryKey: ["/api/v1/contracts"] })
+        queryClient.invalidateQueries({
+          queryKey: [`/api/v1/contracts/${effectiveId}`],
+        })
+        if (successMsg) toast.success(successMsg)
+      } catch {
+        toast.error("Không thể lưu Checklist Bàn giao xuống cơ sở dữ liệu")
+      }
     },
-    []
+    [
+      isApiContract,
+      contract.phase,
+      contract.handover,
+      contract.id,
+      updateContractMutation,
+      queryClient,
+      effectiveId,
+    ]
   )
 
   const handleUpdateCustomTags = React.useCallback(
@@ -278,6 +317,53 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     [contract]
   )
 
+  // 4 Tab chính trên trang Chi tiết dự án
+  const [activeTab, setActiveTab] = React.useState<
+    "milestones" | "crs" | "billing" | "docs"
+  >("milestones")
+
+  // Bộ lọc & Form tạo CR trong Tab 2 (Tổng hợp Phát sinh CR & Hỗ trợ 0đ)
+  const [crTabFilter, setCrTabFilter] = React.useState<
+    "ALL" | "PENDING" | "FREE_SUPPORT" | "UPSELL" | "REJECTED"
+  >("ALL")
+  const [tabAddCrOpen, setTabAddCrOpen] = React.useState(false)
+  const [tabCrScopeId, setTabCrScopeId] = React.useState("")
+  const [tabCrType, setTabCrType] =
+    React.useState<ChangeRequestType>("FREE_SUPPORT")
+  const [tabCrTitle, setTabCrTitle] = React.useState("")
+  const [tabCrDevMd, setTabCrDevMd] = React.useState("0.5")
+  const [tabCrTargetMd, setTabCrTargetMd] = React.useState("1")
+  const [tabCrQuoteVnd, setTabCrQuoteVnd] = React.useState("15000000")
+
+  // Quick + Log MD Dialog 1-click trực tiếp từ dòng Mốc ở Tab 1
+  const [quickLogScopeId, setQuickLogScopeId] = React.useState<string | null>(
+    null
+  )
+  const [quickLogDeltaMd, setQuickLogDeltaMd] = React.useState("1")
+  const [quickLogDate, setQuickLogDate] = React.useState(
+    new Date().toISOString().slice(0, 10)
+  )
+  const [quickLogNote, setQuickLogNote] = React.useState("")
+
+  // Tab 4: Upload tài liệu mới cho dự án
+  const [docUploadCategory, setDocUploadCategory] =
+    React.useState<ProjectDocCategory>("CONTRACT_SCAN")
+  const [payingInstallmentId, setPayingInstallmentId] = React.useState<
+    string | null
+  >(null)
+
+  React.useEffect(() => {
+    if (isPmRole && activeTab === "billing") {
+      setActiveTab("milestones")
+    }
+  }, [isPmRole, activeTab])
+
+  React.useEffect(() => {
+    setActiveTab("milestones")
+    setQuickLogScopeId(null)
+    setTabAddCrOpen(false)
+  }, [effectiveId])
+
   // Slide-over Drawers
   const [selectedScopeId, setSelectedScopeId] = React.useState<string | null>(
     null
@@ -296,8 +382,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const [newScopePic, setNewScopePic] = React.useState(contract.pmOwner)
   const [newScopeLimitMd, setNewScopeLimitMd] = React.useState("20")
   const [newScopeTargetMd, setNewScopeTargetMd] = React.useState("16")
-  const [newScopeCodeEstMd, setNewScopeCodeEstMd] = React.useState("14")
-  const [newScopeHandoverEstMd, setNewScopeHandoverEstMd] = React.useState("2")
+  const [newScopeEstMd, setNewScopeEstMd] = React.useState("16")
   const [newScopeDueDate, setNewScopeDueDate] = React.useState("2026-12-15")
   const [newScopePrice, setNewScopePrice] = React.useState("60000000")
   const [newScopeVat, setNewScopeVat] = React.useState<VatCategory>("NON_VAT")
@@ -315,8 +400,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const [editDueDate, setEditDueDate] = React.useState("")
   const [editLimitMd, setEditLimitMd] = React.useState("")
   const [editTargetMd, setEditTargetMd] = React.useState("")
-  const [editCodeEstMd, setEditCodeEstMd] = React.useState("")
-  const [editHandoverEstMd, setEditHandoverEstMd] = React.useState("")
+  const [editEstMd, setEditEstMd] = React.useState("")
 
   // State Ghi nhận Phát sinh (Upsell / Hỗ trợ 0đ <= 1 MD) ngay trong Drawer
   const [addCrMode, setAddCrMode] = React.useState(false)
@@ -325,6 +409,16 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const [crDevMd, setCrDevMd] = React.useState("0.5")
   const [crTargetMd, setCrTargetMd] = React.useState("1")
   const [crQuoteVnd, setCrQuoteVnd] = React.useState("15000000")
+
+  // State Sửa báo giá & Từ chối (kèm lý do) cho CR đang chờ duyệt
+  const [editingCrId, setEditingCrId] = React.useState<string | null>(null)
+  const [editCrEstMd, setEditCrEstMd] = React.useState("")
+  const [editCrAllocMd, setEditCrAllocMd] = React.useState("")
+  const [editCrQuoteVnd, setEditCrQuoteVnd] = React.useState("")
+  const [editCrNote, setEditCrNote] = React.useState("")
+  const [rejectingCrId, setRejectingCrId] = React.useState<string | null>(null)
+  const [rejectCrReason, setRejectCrReason] = React.useState("")
+  const [mutatingCrId, setMutatingCrId] = React.useState<string | null>(null)
 
   // State Mở lại Mốc (Reopen Milestone)
   const [reopenModeOpen, setReopenModeOpen] = React.useState(false)
@@ -335,35 +429,284 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     [contract.scopeItems, selectedScopeId]
   )
 
-  const totalHandoverEstMd = React.useMemo(
+  const quickLogScope = React.useMemo(
+    () => contract.scopeItems.find((s) => s.id === quickLogScopeId) || null,
+    [contract.scopeItems, quickLogScopeId]
+  )
+
+  const picDropdownOptions = React.useMemo(() => {
+    const seen = new Set<string>()
+    const list: Array<{ value: string; label: string }> = []
+    realUserOptions.forEach((u) => {
+      if (u.name && !seen.has(u.name)) {
+        seen.add(u.name)
+        list.push({ value: u.name, label: u.label })
+      }
+    })
+      ;[contract.pmOwner, editPic, newScopePic].forEach((fallbackName) => {
+        const clean = (fallbackName || "").trim()
+        if (clean && !seen.has(clean)) {
+          seen.add(clean)
+          list.push({ value: clean, label: clean })
+        }
+      })
+    return list
+  }, [realUserOptions, contract.pmOwner, editPic, newScopePic])
+
+  React.useEffect(() => {
+    if (!newScopePic && (contract.pmOwner || realUserOptions[0]?.name)) {
+      setNewScopePic(contract.pmOwner || realUserOptions[0]?.name || "")
+    }
+  }, [contract.pmOwner, realUserOptions, newScopePic])
+
+  const allProgressLogs = React.useMemo(() => {
+    const merged: Array<{
+      id: string
+      scopeCode: string
+      scopeTitle: string
+      updatedAt: string
+      updatedBy: string
+      deltaMandays?: number
+      newActualMandays: number
+      note?: string
+    }> = []
+    contract.scopeItems.forEach((s, idx) => {
+      ; (s.progressLogs || []).forEach((lg) => {
+        merged.push({
+          id: `${s.id}-${lg.id}`,
+          scopeCode: s.code || `M${idx + 1}`,
+          scopeTitle: s.title,
+          updatedAt: lg.updatedAt,
+          updatedBy: lg.updatedBy,
+          deltaMandays: lg.deltaMandays,
+          newActualMandays: lg.newActualMandays,
+          note: lg.note,
+        })
+      })
+    })
+    return merged.sort((a, b) =>
+      String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""))
+    )
+  }, [contract.scopeItems])
+
+  const pendingCrCount = React.useMemo(
     () =>
-      contract.scopeItems.reduce(
-        (sum, s) => sum + Number(s.handoverEstimatedMandays || 2),
-        0
-      ),
-    [contract.scopeItems]
+      contract.changeRequests.filter(
+        (cr) => cr.status === "PM_ESTIMATING" || cr.status === "AM_QUOTING"
+      ).length,
+    [contract.changeRequests]
   )
-  const totalCodeEstMd = Math.max(
-    0,
-    metrics.effectiveEstimateMandays - totalHandoverEstMd
-  )
+
+  const handleSubmitQuickLog = async () => {
+    if (!quickLogScope || !isApiContract) return
+    const delta = Number(quickLogDeltaMd)
+    if (isNaN(delta) || delta <= 0) {
+      toast.error("Vui lòng nhập số ngày công tiêu hao > 0")
+      return
+    }
+    const noteText =
+      quickLogNote.trim() ||
+      `Cập nhật nhanh ngày công ${quickLogScope.code}: +${delta} MD`
+    try {
+      await logMandaysMutation.mutateAsync({
+        id: quickLogScope.id,
+        data: {
+          delta_mandays: delta,
+          check_date: quickLogDate,
+          note: noteText,
+        },
+      })
+      invalidateCurrentContract()
+      toast.success(
+        `Đã ghi nhận +${delta} ngày công cho ${quickLogScope.code}!`
+      )
+      setQuickLogNote("")
+      setQuickLogDeltaMd("1")
+      setQuickLogScopeId(null)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+        "Không thể ghi nhận ngày công"
+      )
+    }
+  }
+
+  const handleSubmitTabCr = async () => {
+    if (!isApiContract) return
+    const targetScope = contract.scopeItems.find((s) => s.id === tabCrScopeId)
+    if (!targetScope) {
+      toast.error("Vui lòng chọn Mốc bàn giao áp dụng phát sinh")
+      return
+    }
+    if (!tabCrTitle.trim()) {
+      toast.error("Vui lòng nhập nội dung yêu cầu phát sinh")
+      return
+    }
+    const devMd = Number(tabCrDevMd) || 0
+    if (devMd <= 0) {
+      toast.error("Vui lòng nhập khối lượng ngày công > 0")
+      return
+    }
+    if (tabCrType === "FREE_SUPPORT") {
+      const usedFree = getMilestoneFreeSupportUsedMd(contract, targetScope.id)
+      if (usedFree + devMd > FREE_SUPPORT_MAX_MD_PER_MILESTONE + 1e-6) {
+        toast.error(
+          `Mốc ${targetScope.code} đã dùng ${usedFree}/${FREE_SUPPORT_MAX_MD_PER_MILESTONE} ngày Hỗ trợ 0đ! Phần vượt mức bắt buộc chuyển sang Phụ lục thu phí.`
+        )
+        return
+      }
+    }
+    try {
+      await createCrMutation.mutateAsync({
+        id: contract.id,
+        data: {
+          target_scope_item_id: targetScope.id,
+          cr_type: tabCrType,
+          title: tabCrTitle.trim(),
+          description: `Phát sinh tại mốc ${targetScope.code}: ${tabCrTitle.trim()}`,
+          requested_by_client_contact: contract.customerName,
+          dev_mandays: devMd,
+          pm_estimated_mandays: devMd,
+          am_allocated_to_pm_mandays:
+            tabCrType === "UPSELL"
+              ? Math.max(0.5, Number(tabCrTargetMd) || devMd)
+              : devMd,
+          quoted_price_vnd:
+            tabCrType === "UPSELL" ? Math.max(0, Number(tabCrQuoteVnd) || 0) : 0,
+          vat_category:
+            Number(contract.vatRatePercent || 0) === 0
+              ? "NON_VAT"
+              : Number(contract.vatRatePercent) === 8
+                ? "VAT_8"
+                : "VAT_10",
+          timeline_impact_days: tabCrType === "UPSELL" ? 5 : 0,
+        },
+      })
+      invalidateCurrentContract()
+      toast.success(
+        `Đã ghi nhận ${tabCrType === "FREE_SUPPORT" ? "Hỗ trợ 0đ" : "Phụ lục Upsell"} cho ${targetScope.code}!`
+      )
+      setTabCrTitle("")
+      setTabAddCrOpen(false)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+        "Không thể ghi nhận phát sinh"
+      )
+    }
+  }
+
+  const handleCopyContractGoodwillEvidence = () => {
+    const freeCrs = contract.changeRequests.filter(
+      (cr) =>
+        cr.crType === "FREE_SUPPORT" || cr.status === "APPROVED_FREE_GOODWILL"
+    )
+    if (freeCrs.length === 0) {
+      toast.info("Dự án này chưa có khoản hỗ trợ 0đ nào.")
+      return
+    }
+    const totalRealDays = freeCrs.reduce(
+      (sum, cr) => sum + Number(cr.pmEstimatedMandays || 0),
+      0
+    )
+    const lines = freeCrs.map(
+      (cr, idx) =>
+        `${idx + 1}. ${cr.title} (${formatDateVi(cr.requestedDate)}): ${cr.devMandays ?? cr.pmEstimatedMandays} MD hỗ trợ 0đ (1:1)`
+    )
+    const body = `Kính gửi Quý khách hàng ${contract.customerName},\nDự án: ${contract.projectName} (${contract.contractCode})\n\nTrong quá trình triển khai vừa qua, bên em đã ưu tiên hỗ trợ miễn phí (0 đồng) cho Quý khách ${freeCrs.length} hạng mục phát sinh ngoài phạm vi hợp đồng (tổng cộng ${totalRealDays} ngày công thực tế):\n${lines.join("\n")}\n\nRất mong Anh/Chị hỗ trợ bên em hoàn tất nghiệm thu / thanh toán đợt tiếp theo. Trân trọng cảm ơn Anh/Chị!`
+    navigator.clipboard?.writeText(body)
+    toast.success("Đã sao chép bằng chứng hỗ trợ 0đ vào bộ nhớ tạm!")
+  }
+
+  const handleUploadContractDocument = async (file: File) => {
+    if (!isApiContract) return
+    try {
+      const uploaded = await uploadScanMutation.mutateAsync({
+        data: {
+          file,
+          contract_id: contract.id,
+          category: docUploadCategory,
+        },
+      })
+      const fileData = uploaded?.data
+      const fileUrl =
+        fileData?.url ||
+        (fileData?.file_id ? `/api/v1/files/${fileData.file_id}` : "")
+      if (!fileUrl) {
+        toast.error("Tải file thành công nhưng thiếu đường dẫn lưu hồ sơ")
+        return
+      }
+      const readableSize =
+        file.size >= 1024 * 1024
+          ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+          : `${Math.max(1, Math.round(file.size / 1024))} KB`
+      await addDocumentMutation.mutateAsync({
+        id: contract.id,
+        data: {
+          doc_type: docUploadCategory,
+          title: file.name,
+          url: fileUrl,
+          file_id: fileData?.file_id || null,
+          file_size: readableSize,
+        },
+      })
+      invalidateCurrentContract()
+      toast.success(`Đã tải lên và gắn tài liệu "${file.name}" vào hồ sơ dự án!`)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+        "Không thể tải tài liệu lên (PDF/Ảnh/DOCX/XLSX ≤ 15MB)"
+      )
+    }
+  }
+
+  const handleMarkInstallmentPaid = async (instId: string, instName: string) => {
+    if (!isApiContract) return
+    setPayingInstallmentId(instId)
+    try {
+      await payInstallmentMutation.mutateAsync({
+        id: instId,
+      })
+      invalidateCurrentContract()
+      toast.success(`Đã xác nhận thanh toán (PAID) cho ${instName}!`)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+        "Không thể xác nhận thanh toán đợt này"
+      )
+    } finally {
+      setPayingInstallmentId(null)
+    }
+  }
 
   const handleOpenScopeDrawer = (item: ScopeItem) => {
     const four = getMilestoneFourMetrics(item, contract)
-    const handoverMd = Number(item.handoverEstimatedMandays ?? 2)
-    const codeMd = Math.max(0, four.estimateMandays - handoverMd)
     setSelectedScopeId(item.id)
     setLogModeOpen(false)
     setEditScopeMode(false)
     setAddCrMode(false)
+    setEditingCrId(null)
+    setRejectingCrId(null)
+    setRejectCrReason("")
     setReopenModeOpen(false)
     setReopenReason("")
     setEditPic(item.ownerPic || contract.pmOwner)
     setEditDueDate(item.dueDate || "2026-11-30")
     setEditLimitMd(String(four.limitMandays))
     setEditTargetMd(String(four.targetMandays))
-    setEditCodeEstMd(String(codeMd))
-    setEditHandoverEstMd(String(handoverMd))
+    setEditEstMd(String(four.estimateMandays))
   }
 
   const handleSubmitPeriodicLog = async () => {
@@ -397,7 +740,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       }
       toast.error(
         axiosErr?.response?.data?.errors?.[0]?.message ||
-          "Không thể ghi nhận ngày công"
+        "Không thể ghi nhận ngày công"
       )
     }
   }
@@ -406,8 +749,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     if (!activeScope || !isApiContract) return
     const limitVal = Math.max(1, Number(editLimitMd) || 1)
     const targetVal = Math.max(1, Number(editTargetMd) || 1)
-    const codeVal = Math.max(0, Number(editCodeEstMd) || 0)
-    const handoverVal = Math.max(0, Number(editHandoverEstMd) || 0)
+    const estVal = Math.max(0, Number(editEstMd) || 0)
 
     try {
       await patchScopeMutation.mutateAsync({
@@ -419,8 +761,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             ? { limit_mandays: limitVal }
             : {}),
           ...(user?.role !== "PM" ? { target_mandays: targetVal } : {}),
-          estimated_mandays: codeVal + handoverVal,
-          handover_estimated_mandays: handoverVal,
+          estimated_mandays: estVal,
+          handover_estimated_mandays: 0,
         },
       })
       invalidateCurrentContract()
@@ -432,7 +774,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       }
       toast.error(
         axiosErr?.response?.data?.errors?.[0]?.message ||
-          "Không thể cập nhật chỉ số Mốc"
+        "Không thể cập nhật chỉ số Mốc"
       )
     }
   }
@@ -447,8 +789,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     const code = newScopeCode.trim() || `M${nextIdx}`
     const limitVal = Math.max(1, Number(newScopeLimitMd) || 15)
     const targetVal = Math.max(1, Number(newScopeTargetMd) || 12)
-    const codeEstVal = Math.max(0, Number(newScopeCodeEstMd) || 10)
-    const handoverEstVal = Math.max(0, Number(newScopeHandoverEstMd) || 2)
+    const estVal = Math.max(0, Number(newScopeEstMd) || 12)
     const priceVal = Math.max(0, Number(newScopePrice) || 0)
 
     try {
@@ -463,8 +804,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
           vat_category: newScopeVat,
           limit_mandays: limitVal,
           target_mandays: targetVal,
-          estimated_mandays: codeEstVal + handoverEstVal,
-          handover_estimated_mandays: handoverEstVal,
+          estimated_mandays: estVal,
+          handover_estimated_mandays: 0,
         },
       })
       invalidateCurrentContract()
@@ -478,7 +819,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       }
       toast.error(
         axiosErr?.response?.data?.errors?.[0]?.message ||
-          "Không thể thêm Mốc bàn giao"
+        "Không thể thêm Mốc bàn giao"
       )
     }
   }
@@ -544,7 +885,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       }
       toast.error(
         axiosErr?.response?.data?.errors?.[0]?.message ||
-          "Không thể ghi nhận phát sinh"
+        "Không thể ghi nhận phát sinh"
       )
     }
   }
@@ -563,8 +904,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       Number(cr.quotedPriceVnd || 0) > 0
         ? Math.round(Number(cr.quotedPriceVnd))
         : Math.round(
-            effectiveAllocMd * Math.max(100_000, getEffectiveMandayRate(contract))
-          )
+          effectiveAllocMd * Math.max(100_000, getEffectiveMandayRate(contract))
+        )
 
     setApprovingCrId(cr.id)
     try {
@@ -584,10 +925,99 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       }
       toast.error(
         axiosErr?.response?.data?.errors?.[0]?.message ||
-          "Không thể duyệt phụ lục phát sinh"
+        "Không thể duyệt phụ lục phát sinh"
       )
     } finally {
       setApprovingCrId(null)
+    }
+  }
+
+  const handleStartEditCrQuote = (cr: ChangeRequestItem) => {
+    setRejectingCrId(null)
+    setRejectCrReason("")
+    setEditingCrId(cr.id)
+    setEditCrEstMd(String(cr.pmEstimatedMandays || 0))
+    setEditCrAllocMd(String(cr.amAllocatedToPmMandays || cr.pmEstimatedMandays || 0))
+    setEditCrQuoteVnd(String(cr.quotedPriceVnd || 0))
+    setEditCrNote(cr.amNegotiationNote || "")
+  }
+
+  const handleSaveCrQuote = async (cr: ChangeRequestItem) => {
+    if (!canApproveChangeRequest) {
+      toast.error("Chỉ AM / BOD / Admin được sửa báo giá phát sinh")
+      return
+    }
+    if (!isApiContract || !isUuidString(cr.id)) return
+    const estVal = Math.max(0.5, Number(editCrEstMd) || 0)
+    const allocVal = Math.max(0.5, Number(editCrAllocMd) || estVal)
+    const quoteVal = Math.max(0, Math.round(Number(editCrQuoteVnd) || 0))
+    if (cr.crType === "UPSELL" && quoteVal <= 0) {
+      toast.error("Giá báo khách (VNĐ) cho phụ lục thu phí phải lớn hơn 0")
+      return
+    }
+
+    setMutatingCrId(cr.id)
+    try {
+      await resolveCrMutation.mutateAsync({
+        id: cr.id,
+        data: {
+          status: "AM_QUOTING",
+          pm_estimated_mandays: estVal,
+          am_allocated_to_pm_mandays: allocVal,
+          quoted_price_vnd: quoteVal,
+          am_negotiation_note: editCrNote.trim(),
+        },
+      })
+      invalidateCurrentContract()
+      setEditingCrId(null)
+      toast.success(`Đã cập nhật báo giá cho ${cr.code}!`)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+        "Không thể cập nhật báo giá phát sinh"
+      )
+    } finally {
+      setMutatingCrId(null)
+    }
+  }
+
+  const handleRejectChangeRequest = async (cr: ChangeRequestItem) => {
+    if (!canApproveChangeRequest) {
+      toast.error("Chỉ AM / BOD / Admin được từ chối yêu cầu phát sinh")
+      return
+    }
+    if (!isApiContract || !isUuidString(cr.id)) return
+    if (!rejectCrReason.trim()) {
+      toast.error("Vui lòng nhập lý do từ chối yêu cầu phát sinh")
+      return
+    }
+
+    setMutatingCrId(cr.id)
+    try {
+      await resolveCrMutation.mutateAsync({
+        id: cr.id,
+        data: {
+          status: "REJECTED",
+          am_negotiation_note: rejectCrReason.trim(),
+        },
+      })
+      invalidateCurrentContract()
+      setRejectingCrId(null)
+      setRejectCrReason("")
+      toast.warning(`Đã từ chối yêu cầu phát sinh ${cr.code}`)
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+        "Không thể từ chối yêu cầu phát sinh"
+      )
+    } finally {
+      setMutatingCrId(null)
     }
   }
 
@@ -614,9 +1044,9 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             : {}),
           ...(extra?.bod_allow_kickoff_without_advance !== undefined
             ? {
-                bod_allow_kickoff_without_advance:
-                  extra.bod_allow_kickoff_without_advance,
-              }
+              bod_allow_kickoff_without_advance:
+                extra.bod_allow_kickoff_without_advance,
+            }
             : {}),
         },
       })
@@ -640,7 +1070,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
       }
       toast.error(
         axiosErr?.response?.data?.errors?.[0]?.message ||
-          "Không thể cập nhật Hồ sơ khởi động"
+        "Không thể cập nhật Hồ sơ khởi động"
       )
     }
   }
@@ -777,7 +1207,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     }
                     toast.error(
                       axiosErr?.response?.data?.errors?.[0]?.message ||
-                        "Chưa đủ điều kiện Start Dự Án"
+                      "Chưa đủ điều kiện Start Dự Án"
                     )
                   }
                 }}
@@ -816,353 +1246,1417 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
               <span>Bàn giao & Đóng DA ({handoverReadyCount}/3)</span>
             </button>
 
-            {/* Button: Sửa % Thuế VAT của Hợp đồng (AM / Kế toán / BOD / Admin) */}
-            {!isPmRole && (
-              <button
-                type="button"
-                disabled={contract.phase === "CLOSED"}
-                onClick={() => {
-                  setVatRateDraft(String(contract.vatRatePercent ?? 0))
-                  setVatModalOpen(true)
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-                title={
-                  contract.phase === "CLOSED"
-                    ? "Hợp đồng đã đóng sổ, không thể chỉnh thuế suất VAT"
-                    : "Chỉnh sửa % thuế VAT áp dụng cho hợp đồng này"
-                }
-              >
-                <span>Thuế VAT: {contract.vatRatePercent ?? 0}%</span>
-              </button>
-            )}
-
-            {/* Quick Link to Menu 3: Financials */}
-            <button
-              type="button"
-              onClick={() => setActiveScreen("billing-vat")}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              title="Mở màn hình Thu tiền theo Mốc, VAT & Quỹ thưởng 50/50"
-            >
-              <span>
-                Thu tiền ({paidInstallmentCount}/{contract.installments.length})
-              </span>
-              <IconArrowUpRight className="size-4 text-slate-400" />
-            </button>
-
             {/* Primary Button: + Thêm Mốc bàn giao */}
-            <Button
-              onClick={() => setAddScopeOpen(true)}
-              className="h-9 px-3.5 text-sm font-medium bg-slate-900 hover:bg-slate-800 text-white gap-1.5 rounded-lg"
-            >
-              <IconPlus className="size-4" />
-              Thêm Mốc
-            </Button>
+            {contract.phase !== "CLOSED" && (
+              <Button
+                onClick={() => setAddScopeOpen(true)}
+                className="h-9 px-3.5 text-sm font-medium bg-slate-900 hover:bg-slate-800 text-white gap-1.5 rounded-lg"
+              >
+                <IconPlus className="size-4" />
+                Thêm Mốc
+              </Button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* 2. MAIN WORKSPACE CANVAS: SINGLE FLAT 1-LINE SCOPE MILESTONES TABLE */}
-      <div className="flex-1 px-6 lg:px-8 py-6 w-full space-y-5">
-        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-          {/* Card Header with Clean Monochrome Metrics Strip */}
-          <div className="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-4 bg-white">
-            <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Bảng Cân Đối 4 Chỉ Số Theo Từng Mốc Bàn Giao
-                </h2>
-                <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                  {metrics.acceptedScopeCount}/{metrics.totalScopeCount} Mốc hoàn thành
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Bấm vào bất kỳ dòng Mốc bàn giao (M1, M2, M3...) nào để mở khay Cập nhật ngày công, Hoàn thành Mốc hoặc ghi nhận Phát sinh (Tính phí / Hỗ trợ 0đ ≤ 1 ngày).
-              </p>
-            </div>
-
-            {/* Clean Neutral Summary Strip */}
-            <div className="flex flex-wrap items-center gap-5 text-sm">
-              <div className="text-slate-500">
-                PM tổng:{" "}
-                <strong className="font-semibold text-slate-900">
-                  {contract.pmOwner.split("(")[0].trim()}
-                </strong>
-              </div>
-
-              {roleView !== "PM" && (
-                <>
-                  <div className="text-slate-500">
-                    Quỹ dự phòng 50%:{" "}
-                    <strong className="font-semibold text-slate-900 tabular-nums">
-                      {metrics.cumulativeRiskReserveMd >= 0
-                        ? `+${metrics.cumulativeRiskReserveMd} ngày`
-                        : `${metrics.cumulativeRiskReserveMd} ngày`}{" "}
-                      ({formatMoney(metrics.netRiskPoolAfterMilestoneLossVnd)})
-                    </strong>
-                  </div>
-
-                  <div className="text-slate-500">
-                    Thưởng 50% đã mở khóa:{" "}
-                    <strong className="font-semibold text-emerald-700 tabular-nums">
-                      {formatMoney(metrics.unlockedBonusPoolVnd)}
-                    </strong>
-                  </div>
-                </>
-              )}
-
-              <div className="text-slate-500">
-                Hỗ trợ 0đ (1:1 • Cột riêng):{" "}
-                <strong className="font-semibold text-slate-900 tabular-nums">
-                  {metrics.totalFreeSupportRealMd} ngày ({metrics.totalFreeSupportCount} lần)
-                </strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Clean 14px Monochrome Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 text-[13px] font-medium text-slate-500">
-                  <th className="py-3 pl-5 pr-3 font-medium">Trạng thái</th>
-                  <th className="py-3 px-3 font-medium">Mã</th>
-                  <th className="py-3 px-3 font-medium">Tên Mốc bàn giao</th>
-                  <th className="py-3 px-3 font-medium">Người phụ trách</th>
-                  <th className="py-3 px-3 font-medium">Hạn bàn giao</th>
-                  <th className="py-3 px-3 text-right font-medium">
-                    Tiến độ Ngày công (Thực tiêu / Trần)
-                  </th>
-                  <th className="py-3 px-3 text-right font-medium">
-                    Hỗ trợ 0đ (1:1)
-                  </th>
-                  <th className="py-3 px-3 text-right font-medium">
-                    Số dư Quỹ
-                  </th>
-                  {roleView !== "PM" && (
-                    <th className="py-3 pl-3 pr-5 text-right font-medium">
-                      Thưởng 50% (Cách B)
-                    </th>
+      {/* 1B. THANH 4 TAB RÕ RÀNG DƯỚI TIÊU ĐỀ DỰ ÁN */}
+      <div className="bg-white border-b border-slate-200 px-6 lg:px-8">
+        <div className="flex items-center gap-1 overflow-x-auto">
+          {[
+            {
+              id: "milestones" as const,
+              label: "Mốc bàn giao & 4 chỉ số",
+              badge: `${metrics.acceptedScopeCount}/${metrics.totalScopeCount}`,
+              badgeTone: "neutral" as const,
+              show: true,
+            },
+            {
+              id: "crs" as const,
+              label: "Phát sinh CR & Hỗ trợ 0đ",
+              badge:
+                pendingCrCount > 0
+                  ? `${pendingCrCount} chờ duyệt`
+                  : `${contract.changeRequests.length}`,
+              badgeTone:
+                pendingCrCount > 0 ? ("amber" as const) : ("neutral" as const),
+              show: true,
+            },
+            {
+              id: "billing" as const,
+              label: "Lộ trình Thanh toán & VAT",
+              badge: `${paidInstallmentCount}/${contract.installments.length}`,
+              badgeTone: "neutral" as const,
+              show: !isPmRole,
+            },
+            {
+              id: "docs" as const,
+              label: "Hồ sơ, File HĐ/SRS & Lịch sử",
+              badge: `${(contract.documents || []).length} file`,
+              badgeTone: "neutral" as const,
+              show: true,
+            },
+          ]
+            .filter((t) => t.show)
+            .map((tab) => {
+              const isActive = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "relative inline-flex items-center gap-2 px-4 py-3 text-sm whitespace-nowrap transition-colors",
+                    isActive
+                      ? "font-semibold text-[#0f234a]"
+                      : "font-medium text-slate-600 hover:text-slate-900"
                   )}
-                </tr>
-              </thead>
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
+                      tab.badgeTone === "amber"
+                        ? "bg-amber-100 text-amber-800"
+                        : isActive
+                          ? "bg-[#0f234a]/10 text-[#0f234a]"
+                          : "bg-slate-100 text-slate-600"
+                    )}
+                  >
+                    {tab.badge}
+                  </span>
+                  {isActive && (
+                    <span className="absolute bottom-0 inset-x-0 h-[2.5px] rounded-t bg-[#0f234a]" />
+                  )}
+                </button>
+              )
+            })}
+        </div>
+      </div>
 
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {contract.scopeItems.map((scopeItem, idx) => {
-                  const four = getMilestoneFourMetrics(scopeItem, contract)
-                  const picName = scopeItem.ownerPic || contract.pmOwner
-                  const handoverEstMd = Number(
-                    scopeItem.handoverEstimatedMandays ?? 2
-                  )
-                  const codeEstMd = Math.max(
-                    0,
-                    four.estimateMandays - handoverEstMd
-                  )
+      {/* 2. MAIN WORKSPACE CANVAS: 4 TABS */}
+      <div className="flex-1 px-6 lg:px-8 py-6 w-full space-y-5">
+        {activeTab === "milestones" && (
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            {/* Card Header with Highlighted Section Title Bar */}
+            <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-base font-semibold text-white">
+                    Bảng Cân Đối 4 Chỉ Số Theo Từng Mốc Bàn Giao
+                  </h2>
+                  <span className="rounded-md bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white">
+                    {metrics.acceptedScopeCount}/{metrics.totalScopeCount} Mốc hoàn thành
+                  </span>
+                </div>
+                <p className="text-xs text-blue-100/90 mt-1">
+                  Bấm vào bất kỳ dòng Mốc bàn giao (M1, M2, M3...) nào để mở khay Cập nhật ngày công, Hoàn thành Mốc hoặc ghi nhận Phát sinh (Tính phí / Hỗ trợ 0đ ≤ 1 ngày).
+                </p>
+              </div>
 
-                  const isFinished = four.isFinished
-                  const isInProgress =
-                    !isFinished &&
-                    (scopeItem.status === "IN_PROGRESS" ||
-                      four.realMandays > 0)
+              {/* Clean High-Contrast Summary Strip */}
+              <div className="flex flex-wrap items-center gap-5 text-sm">
+                <div className="text-blue-100">
+                  PM tổng:{" "}
+                  <strong className="font-semibold text-white">
+                    {contract.pmOwner.split("(")[0].trim()}
+                  </strong>
+                </div>
 
-                  const remainingMd =
-                    roleView === "PM"
-                      ? four.balanceVsTargetMandays
-                      : four.balanceVsLimitMandays
-                  const burnPct =
-                    roleView === "PM"
-                      ? Math.round(
+                {roleView !== "PM" && (
+                  <>
+                    <div className="text-blue-100">
+                      Quỹ dự phòng 50%:{" "}
+                      <strong className="font-semibold text-white tabular-nums">
+                        {metrics.cumulativeRiskReserveMd >= 0
+                          ? `+${metrics.cumulativeRiskReserveMd} ngày`
+                          : `${metrics.cumulativeRiskReserveMd} ngày`}
+                      </strong>
+                    </div>
+
+                    <div className="text-blue-100">
+                      Thưởng 50% đã mở khóa:{" "}
+                      <strong className="font-semibold text-emerald-300 tabular-nums">
+                        {metrics.unlockedBonusMd > 0
+                          ? `+${metrics.unlockedBonusMd} ngày`
+                          : "0 ngày"}
+                      </strong>
+                    </div>
+                  </>
+                )}
+
+                <div className="text-blue-100">
+                  Hỗ trợ 0đ (1:1 • Cột riêng):{" "}
+                  <strong className="font-semibold text-white tabular-nums">
+                    {metrics.totalFreeSupportRealMd} ngày ({metrics.totalFreeSupportCount} lần)
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Clean 14px Monochrome Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[13px] font-medium text-slate-500">
+                    <th className="py-3 pl-5 pr-3 font-medium">Trạng thái</th>
+                    <th className="py-3 px-3 font-medium">Mã</th>
+                    <th className="py-3 px-3 font-medium">Tên Mốc bàn giao</th>
+                    <th className="py-3 px-3 font-medium">Người phụ trách</th>
+                    <th className="py-3 px-3 font-medium">Hạn bàn giao</th>
+                    <th className="py-3 px-3 text-right font-medium">
+                      Tiến độ Ngày công (Thực tiêu / Trần)
+                    </th>
+                    <th className="py-3 px-3 text-right font-medium">
+                      Hỗ trợ 0đ (1:1)
+                    </th>
+                    <th className="py-3 px-3 text-right font-medium">
+                      Số dư Quỹ
+                    </th>
+                    {roleView !== "PM" && (
+                      <th className="py-3 px-3 text-right font-medium">
+                        Thưởng 50% (Cách B)
+                      </th>
+                    )}
+                    <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
+                      Thao tác nhanh
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {contract.scopeItems.map((scopeItem, idx) => {
+                    const four = getMilestoneFourMetrics(scopeItem, contract)
+                    const picName = scopeItem.ownerPic || contract.pmOwner
+
+                    const isFinished = four.isFinished
+                    const isInProgress =
+                      !isFinished &&
+                      (scopeItem.status === "IN_PROGRESS" ||
+                        four.realMandays > 0)
+
+                    const remainingMd =
+                      roleView === "PM"
+                        ? four.balanceVsTargetMandays
+                        : four.balanceVsLimitMandays
+                    const burnPct =
+                      roleView === "PM"
+                        ? Math.round(
                           (four.realMandays / Math.max(1, four.targetMandays)) *
-                            100
+                          100
                         )
-                      : Math.round(
+                        : Math.round(
                           (four.realMandays / Math.max(1, four.limitMandays)) *
-                            100
+                          100
                         )
-                  const isOver = remainingMd < 0
+                    const isOver = remainingMd < 0
 
-                  const scopeCrs = contract.changeRequests.filter(
-                    (cr) => cr.milestoneId === scopeItem.id
-                  )
+                    const scopeCrs = contract.changeRequests.filter(
+                      (cr) => cr.milestoneId === scopeItem.id
+                    )
 
-                  return (
-                    <tr
-                      key={scopeItem.id}
-                      onClick={() => handleOpenScopeDrawer(scopeItem)}
-                      className="hover:bg-slate-50/90 cursor-pointer transition-colors group whitespace-nowrap"
-                    >
-                      {/* 1. Status Pill */}
-                      <td className="py-3.5 pl-5 pr-3">
-                        {isFinished ? (
-                          <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
-                            <IconCheck className="size-3.5" />
-                            Hoàn thành
-                          </span>
-                        ) : isOver ? (
-                          <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-red-50 text-red-700 border border-red-200/70">
-                            Vượt trần
-                          </span>
-                        ) : isInProgress ? (
-                          <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-slate-100 text-slate-800">
-                            Đang làm
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-slate-100 text-slate-500">
-                            Chưa bắt đầu
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 2. Mã Mốc (M1, M2, M3...) */}
-                      <td className="py-3.5 px-3 font-mono text-xs font-semibold text-slate-600">
-                        {scopeItem.code || `M${idx + 1}`}
-                      </td>
-
-                      {/* 3. Tên Mốc bàn giao */}
-                      <td className="py-3.5 px-3">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-slate-900 group-hover:underline">
-                            {scopeItem.title}
-                          </span>
-                          {scopeCrs.length > 0 && (
-                            <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
-                              +{scopeCrs.length} Phát sinh
+                    return (
+                      <tr
+                        key={scopeItem.id}
+                        onClick={() => handleOpenScopeDrawer(scopeItem)}
+                        className="hover:bg-slate-50/90 cursor-pointer transition-colors group whitespace-nowrap"
+                      >
+                        {/* 1. Status Pill */}
+                        <td className="py-3.5 pl-5 pr-3">
+                          {isFinished ? (
+                            <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                              <IconCheck className="size-3.5" />
+                              Hoàn thành
                             </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* 4. Người phụ trách */}
-                      <td className="py-3.5 px-3">
-                        <div className="flex items-center gap-2">
-                          <PersonAvatar name={picName} />
-                          <span className="text-slate-700">
-                            {picName.split("(")[0].trim()}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* 5. Hạn bàn giao */}
-                      <td className="py-3.5 px-3 tabular-nums text-slate-600">
-                        {scopeItem.dueDate || "—"}
-                      </td>
-
-                      {/* 6. Tiến độ Ngày công (Thực tiêu / Trần) */}
-                      <td className="py-3.5 px-3 text-right">
-                        <div className="inline-flex flex-col items-end gap-1">
-                          <div className="flex items-center justify-end gap-2.5 tabular-nums">
-                            <span
-                              className={cn(
-                                "font-semibold",
-                                four.isOverLimit
-                                  ? "text-red-600"
-                                  : "text-slate-900"
-                              )}
-                            >
-                              {four.realMandays}
-                              <span className="text-slate-500 font-normal">
-                                {" "}
-                                /{" "}
-                                {roleView === "PM"
-                                  ? `${four.targetMandays} ngày`
-                                  : `${four.limitMandays} ngày`}
-                              </span>
+                          ) : isOver ? (
+                            <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-red-50 text-red-700 border border-red-200/70">
+                              Vượt trần
                             </span>
-                            <MandayBulletBar
-                              realMd={four.realMandays}
-                              targetMd={four.targetMandays}
-                              limitMd={four.limitMandays}
-                            />
-                            <span
-                              className={cn(
-                                "w-9 text-right text-xs tabular-nums",
-                                isOver
-                                  ? "text-red-600 font-semibold"
-                                  : "text-slate-600"
-                              )}
-                            >
-                              {burnPct}%
-                            </span>
-                          </div>
-                          <span className="text-[11px] text-slate-500 tabular-nums">
-                            Giao PM: {four.targetMandays}d • Ước tính:{" "}
-                            {four.estimateMandays}d ({codeEstMd} code +{" "}
-                            {handoverEstMd} BG)
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* 6b. Cột riêng: Hỗ trợ 0đ (1:1, tối đa 1 MD Dev/mốc) */}
-                      <td className="py-3.5 px-3 text-right tabular-nums">
-                        {four.supportMandays > 0 ? (
-                          <span
-                            className={cn(
-                              "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium border",
-                              four.supportMandays >=
-                                FREE_SUPPORT_MAX_MD_PER_MILESTONE
-                                ? "bg-amber-50 text-amber-800 border-amber-200"
-                                : "bg-blue-50 text-blue-700 border-blue-200"
-                            )}
-                          >
-                            {four.supportMandays} / {FREE_SUPPORT_MAX_MD_PER_MILESTONE}d
-                          </span>
-                        ) : (
-                          <span className="text-xs text-slate-400">0 / {FREE_SUPPORT_MAX_MD_PER_MILESTONE}d</span>
-                        )}
-                      </td>
-
-                      {/* 7. Số dư Quỹ */}
-                      <td className="py-3.5 px-3 text-right tabular-nums">
-                        <span
-                          className={cn(
-                            "inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold",
-                            isOver
-                              ? "bg-red-50 text-red-700 border border-red-200/80"
-                              : "bg-emerald-50/70 text-emerald-800 border border-emerald-200/70"
-                          )}
-                        >
-                          {remainingMd > 0
-                            ? `+${remainingMd} ngày`
-                            : `${remainingMd} ngày`}
-                        </span>
-                      </td>
-
-                      {/* 8. Thưởng 50% (Cách B) */}
-                      {roleView !== "PM" && (
-                        <td className="py-3.5 pl-3 pr-5 text-right tabular-nums">
-                          {four.bonusUnlockStatus === "DISBURSED" ? (
-                            <span className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white">
-                              ✓ Đã thực chi ({formatMoney(four.teamBonus50Vnd)})
-                            </span>
-                          ) : four.bonusUnlockStatus === "CLAWBACK_PENDING" ? (
-                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 border border-amber-300">
-                              ⚠ Cần đối trừ
-                            </span>
-                          ) : four.bonusUnlockStatus === "UNLOCKED" ? (
-                            <span className="font-medium text-emerald-700">
-                              +{formatMoney(four.teamBonus50Vnd)} (Đủ ĐK chi)
-                            </span>
-                          ) : four.bonusUnlockStatus === "PENDING_PAYMENT" ? (
-                            <span className="text-slate-600">
-                              +{formatMoney(four.teamBonus50Vnd)} (Chờ TT)
-                            </span>
-                          ) : four.bonusUnlockStatus === "OVER_LIMIT" ? (
-                            <span className="font-medium text-red-600">
-                              Trừ quỹ ({four.surplusMandays} ngày)
+                          ) : isInProgress ? (
+                            <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-slate-100 text-slate-800">
+                              Đang làm
                             </span>
                           ) : (
-                            <span className="text-slate-500">
-                              +{formatMoney(four.teamBonus50Vnd)}
+                            <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-slate-100 text-slate-500">
+                              Chưa bắt đầu
                             </span>
                           )}
                         </td>
-                      )}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+
+                        {/* 2. Mã Mốc (M1, M2, M3...) */}
+                        <td className="py-3.5 px-3 font-mono text-xs font-semibold text-slate-600">
+                          {scopeItem.code || `M${idx + 1}`}
+                        </td>
+
+                        {/* 3. Tên Mốc bàn giao */}
+                        <td className="py-3.5 px-3">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-900 group-hover:underline">
+                              {scopeItem.title}
+                            </span>
+                            {scopeCrs.length > 0 && (
+                              <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                                +{scopeCrs.length} Phát sinh
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* 4. Người phụ trách */}
+                        <td className="py-3.5 px-3">
+                          <div className="flex items-center gap-2">
+                            <PersonAvatar name={picName} />
+                            <span className="text-slate-700">
+                              {picName.split("(")[0].trim()}
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* 5. Hạn bàn giao */}
+                        <td className="py-3.5 px-3 tabular-nums whitespace-nowrap text-slate-600">
+                          {formatDateVi(scopeItem.dueDate)}
+                        </td>
+
+                        {/* 6. Tiến độ Ngày công (Thực tiêu / Trần) */}
+                        <td className="py-3.5 px-3 text-right">
+                          <div className="inline-flex flex-col items-end gap-1">
+                            <div className="flex items-center justify-end gap-2.5 tabular-nums">
+                              <span
+                                className={cn(
+                                  "font-semibold",
+                                  four.isOverLimit
+                                    ? "text-red-600"
+                                    : "text-slate-900"
+                                )}
+                              >
+                                {four.realMandays}
+                                <span className="text-slate-500 font-normal">
+                                  {" "}
+                                  /{" "}
+                                  {roleView === "PM"
+                                    ? `${four.targetMandays} ngày`
+                                    : `${four.limitMandays} ngày`}
+                                </span>
+                              </span>
+                              <MandayBulletBar
+                                realMd={four.realMandays}
+                                targetMd={four.targetMandays}
+                                limitMd={four.limitMandays}
+                              />
+                              <span
+                                className={cn(
+                                  "w-9 text-right text-xs tabular-nums",
+                                  isOver
+                                    ? "text-red-600 font-semibold"
+                                    : "text-slate-600"
+                                )}
+                              >
+                                {burnPct}%
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 tabular-nums">
+                              Giao PM: {four.targetMandays}d • Ước tính:{" "}
+                              {four.estimateMandays}d
+                            </span>
+                          </div>
+                        </td>
+
+                        {/* 6b. Cột riêng: Hỗ trợ 0đ (1:1, tối đa 1 MD Dev/mốc) */}
+                        <td className="py-3.5 px-3 text-right tabular-nums">
+                          {four.supportMandays > 0 ? (
+                            <span
+                              className={cn(
+                                "inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium border",
+                                four.supportMandays >=
+                                  FREE_SUPPORT_MAX_MD_PER_MILESTONE
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-blue-50 text-blue-700 border-blue-200"
+                              )}
+                            >
+                              {four.supportMandays} / {FREE_SUPPORT_MAX_MD_PER_MILESTONE}d
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">0 / {FREE_SUPPORT_MAX_MD_PER_MILESTONE}d</span>
+                          )}
+                        </td>
+
+                        {/* 7. Số dư Quỹ */}
+                        <td className="py-3.5 px-3 text-right tabular-nums">
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold",
+                              isOver
+                                ? "bg-red-50 text-red-700 border border-red-200/80"
+                                : "bg-emerald-50/70 text-emerald-800 border border-emerald-200/70"
+                            )}
+                          >
+                            {remainingMd > 0
+                              ? `+${remainingMd} ngày`
+                              : `${remainingMd} ngày`}
+                          </span>
+                        </td>
+
+                        {/* 8. Thưởng 50% (Cách B) */}
+                        {roleView !== "PM" && (
+                          <td className="py-3.5 px-3 text-right tabular-nums">
+                            {four.bonusUnlockStatus === "DISBURSED" ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white">
+                                ✓ Đã thực chi (+{four.bonusSplit50Md} ngày)
+                              </span>
+                            ) : four.bonusUnlockStatus === "CLAWBACK_PENDING" ? (
+                              <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 border border-amber-300">
+                                ⚠ Cần đối trừ
+                              </span>
+                            ) : four.bonusUnlockStatus === "UNLOCKED" ? (
+                              <span className="font-medium text-emerald-700">
+                                +{four.bonusSplit50Md} ngày (Đủ ĐK chi)
+                              </span>
+                            ) : four.bonusUnlockStatus === "PENDING_PAYMENT" ? (
+                              <span className="text-slate-600">
+                                +{four.bonusSplit50Md} ngày (Chờ TT)
+                              </span>
+                            ) : four.bonusUnlockStatus === "OVER_LIMIT" ? (
+                              <span className="font-medium text-red-600">
+                                Trừ quỹ ({four.surplusMandays} ngày)
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">
+                                {four.bonusSplit50Md > 0
+                                  ? `+${four.bonusSplit50Md} ngày`
+                                  : "0 ngày"}
+                              </span>
+                            )}
+                          </td>
+                        )}
+
+                        {/* 9. Nút + Log MD 1-click ngay trên dòng Mốc */}
+                        <td
+                          className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {!isFinished &&
+                            contract.phase !== "PRE_PROJECT" &&
+                            contract.phase !== "CLOSED" ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setQuickLogScopeId(scopeItem.id)
+                                setQuickLogDeltaMd("1")
+                                setQuickLogDate(
+                                  new Date().toISOString().slice(0, 10)
+                                )
+                                setQuickLogNote("")
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-[#0f234a] hover:bg-[#163468] text-white px-2.5 py-1 text-xs font-semibold transition-colors shadow-2xs"
+                              title={`Cập nhật nhanh ngày công cho ${scopeItem.code}`}
+                            >
+                              <IconPlus className="size-3.5" />
+                              <span>Log MD</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenScopeDrawer(scopeItem)}
+                              className="inline-flex items-center rounded-md border border-slate-200 bg-white hover:bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600"
+                            >
+                              Chi tiết
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 2: TỔNG HỢP PHÁT SINH CR & HỖ TRỢ 0Đ CỦA TOÀN DỰ ÁN          */}
+        {/* ================================================================= */}
+        {activeTab === "crs" && (() => {
+          const scopeById = new Map(contract.scopeItems.map((s) => [s.id, s]))
+          const filteredCrs = contract.changeRequests.filter((cr) => {
+            if (crTabFilter === "PENDING") {
+              return cr.status === "PM_ESTIMATING" || cr.status === "AM_QUOTING"
+            }
+            if (crTabFilter === "FREE_SUPPORT") {
+              return (
+                cr.crType === "FREE_SUPPORT" ||
+                cr.status === "APPROVED_FREE_GOODWILL"
+              )
+            }
+            if (crTabFilter === "UPSELL") {
+              return cr.crType === "UPSELL" && cr.status !== "REJECTED"
+            }
+            if (crTabFilter === "REJECTED") {
+              return cr.status === "REJECTED"
+            }
+            return true
+          })
+
+          return (
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <IconSparkles className="size-4 text-blue-200" />
+                    <h2 className="text-base font-semibold text-white">
+                      Tổng hợp Phát sinh CR &amp; Hỗ trợ 0đ của cả Dự án
+                    </h2>
+                    <span className="rounded-md bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white">
+                      {contract.changeRequests.length} yêu cầu
+                    </span>
+                  </div>
+                  <p className="text-xs text-blue-100/90 mt-1">
+                    Duyệt phụ lục, sửa báo giá hoặc từ chối (kèm lý do) tập trung tại một chỗ — không cần bấm mở từng Mốc.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyContractGoodwillEvidence}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-semibold text-white transition-colors"
+                  >
+                    <IconCopy className="size-3.5" />
+                    <span>Sao chép bằng chứng 0đ</span>
+                  </button>
+
+                  {contract.phase !== "PRE_PROJECT" &&
+                    contract.phase !== "CLOSED" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!tabCrScopeId && contract.scopeItems[0]?.id) {
+                            setTabCrScopeId(contract.scopeItems[0].id)
+                          }
+                          setTabAddCrOpen((prev) => !prev)
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#0f234a] transition-colors shadow-2xs"
+                      >
+                        <IconPlus className="size-3.5" />
+                        <span>Ghi nhận Phát sinh / Hỗ trợ 0đ</span>
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              {/* Bộ lọc trạng thái CR */}
+              <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: "ALL" as const, label: `Tất cả (${contract.changeRequests.length})` },
+                    { id: "PENDING" as const, label: `Chờ duyệt (${pendingCrCount})` },
+                    {
+                      id: "FREE_SUPPORT" as const,
+                      label: `Hỗ trợ 0đ (${metrics.totalFreeSupportCount})`,
+                    },
+                    { id: "UPSELL" as const, label: "Phụ lục thu phí" },
+                    {
+                      id: "REJECTED" as const,
+                      label: `Đã từ chối (${contract.changeRequests.filter((c) => c.status === "REJECTED").length})`,
+                    },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setCrTabFilter(f.id)}
+                      className={cn(
+                        "rounded-md px-3 py-1 text-xs font-medium border transition-colors",
+                        crTabFilter === f.id
+                          ? "bg-[#0f234a] text-white border-[#0f234a]"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                      )}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="text-xs text-slate-600 tabular-nums">
+                  Tổng Hỗ trợ 0đ: <strong className="text-slate-900">{metrics.totalFreeSupportRealMd} ngày</strong>
+                  {!isPmRole && (
+                    <>
+                      {" "}• Giá trị Upsell đã duyệt:{" "}
+                      <strong className="text-emerald-700">
+                        {formatMoney(contract.approvedUpsellValue)}
+                      </strong>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Form ghi nhận nhanh Phát sinh / Hỗ trợ 0đ từ Tab 2 */}
+              {tabAddCrOpen && (
+                <div className="p-5 border-b border-slate-200 bg-blue-50/30 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm font-bold text-slate-900">
+                      Ghi nhận Phát sinh mới cho Dự án {contract.contractCode}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTabAddCrOpen(false)}
+                      className="text-xs text-slate-500 hover:text-slate-800"
+                    >
+                      Đóng
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    <div>
+                      <Label className="text-xs text-slate-700">Mốc bàn giao áp dụng *</Label>
+                      <Select value={tabCrScopeId} onValueChange={setTabCrScopeId}>
+                        <SelectTrigger className="h-9 text-xs bg-white mt-1">
+                          <SelectValue placeholder="Chọn mốc bàn giao" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {contract.scopeItems.map((s) => (
+                            <SelectItem key={s.id} value={s.id} className="text-xs">
+                              {s.code} — {s.title}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs text-slate-700">Loại phát sinh</Label>
+                      <div className="flex items-center gap-2 mt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTabCrType("FREE_SUPPORT")
+                            setTabCrDevMd("0.5")
+                          }}
+                          className={cn(
+                            "flex-1 h-9 rounded-md text-xs font-semibold border transition-colors",
+                            tabCrType === "FREE_SUPPORT"
+                              ? "bg-[#0f234a] text-white border-[#0f234a]"
+                              : "bg-white text-slate-700 border-slate-200"
+                          )}
+                        >
+                          Hỗ trợ 0đ (≤ 1d)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTabCrType("UPSELL")
+                            setTabCrDevMd("3")
+                            setTabCrTargetMd("3")
+                          }}
+                          className={cn(
+                            "flex-1 h-9 rounded-md text-xs font-semibold border transition-colors",
+                            tabCrType === "UPSELL"
+                              ? "bg-[#0f234a] text-white border-[#0f234a]"
+                              : "bg-white text-slate-700 border-slate-200"
+                          )}
+                        >
+                          Phụ lục thu phí
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <Label className="text-xs text-slate-700">
+                        Khối lượng (ngày công) *
+                      </Label>
+                      <Input
+                        type="number"
+                        step="0.25"
+                        min={0.25}
+                        value={tabCrDevMd}
+                        onChange={(e) => setTabCrDevMd(e.target.value)}
+                        className="h-9 text-xs bg-white mt-1"
+                      />
+                    </div>
+                    <div className={tabCrType === "UPSELL" ? "md:col-span-2" : "md:col-span-3"}>
+                      <Label className="text-xs text-slate-700">
+                        Nội dung khách hàng yêu cầu thêm *
+                      </Label>
+                      <Input
+                        value={tabCrTitle}
+                        onChange={(e) => setTabCrTitle(e.target.value)}
+                        placeholder="VD: Thêm màn hình xuất báo cáo theo chi nhánh..."
+                        className="h-9 text-xs bg-white mt-1"
+                      />
+                    </div>
+                    {tabCrType === "UPSELL" && !isPmRole && (
+                      <div>
+                        <Label className="text-xs text-slate-700">Giá báo khách (VNĐ)</Label>
+                        <Input
+                          type="number"
+                          step={1_000_000}
+                          value={tabCrQuoteVnd}
+                          onChange={(e) => setTabCrQuoteVnd(e.target.value)}
+                          className="h-9 text-xs bg-white mt-1 tabular-nums"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-8 text-xs"
+                      onClick={() => setTabAddCrOpen(false)}
+                    >
+                      Hủy
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={createCrMutation.isPending}
+                      onClick={handleSubmitTabCr}
+                      className="h-8 text-xs bg-[#0f234a] hover:bg-[#163468] text-white"
+                    >
+                      Lưu yêu cầu phát sinh
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Danh sách toàn bộ CR của Dự án */}
+              <div className="p-5">
+                {filteredCrs.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 p-10 text-center text-sm text-slate-500">
+                    Chưa có yêu cầu Phát sinh hoặc Hỗ trợ 0đ nào trong bộ lọc này.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {filteredCrs.map((cr) => {
+                      const linkedScope = cr.milestoneId
+                        ? scopeById.get(cr.milestoneId)
+                        : undefined
+                      const isPendingReview =
+                        cr.status === "PM_ESTIMATING" || cr.status === "AM_QUOTING"
+                      const isApproved =
+                        cr.status === "APPROVED_UPSELL" ||
+                        cr.status === "APPROVED_FREE_GOODWILL"
+                      const isEditingThisCr = editingCrId === cr.id
+                      const isRejectingThisCr = rejectingCrId === cr.id
+                      const isBusy =
+                        approvingCrId === cr.id || mutatingCrId === cr.id
+                      const statusLabel =
+                        cr.status === "APPROVED_UPSELL"
+                          ? "Đã duyệt phụ lục"
+                          : cr.status === "APPROVED_FREE_GOODWILL"
+                            ? "Đã duyệt Hỗ trợ 0đ"
+                            : cr.status === "REJECTED"
+                              ? "Đã từ chối"
+                              : cr.status === "AM_QUOTING"
+                                ? "Đang báo giá"
+                                : "Chờ duyệt"
+
+                      return (
+                        <div
+                          key={cr.id}
+                          className="rounded-lg border border-slate-200 bg-slate-50/50 p-4 space-y-2.5"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono text-xs font-bold text-slate-700">
+                                  {cr.code}
+                                </span>
+                                {linkedScope && (
+                                  <span className="rounded bg-[#0f234a] px-2 py-0.5 font-mono text-[11px] font-semibold text-white">
+                                    {linkedScope.code}
+                                  </span>
+                                )}
+                                <span
+                                  className={cn(
+                                    "rounded px-2 py-0.5 text-[11px] font-semibold border",
+                                    cr.crType === "FREE_SUPPORT"
+                                      ? "bg-blue-50 text-blue-700 border-blue-200"
+                                      : "bg-purple-50 text-purple-700 border-purple-200"
+                                  )}
+                                >
+                                  {cr.crType === "FREE_SUPPORT"
+                                    ? "Hỗ trợ 0đ (1:1)"
+                                    : "Phụ lục thu phí"}
+                                </span>
+                                <span className="text-sm font-semibold text-slate-900">
+                                  {cr.title}
+                                </span>
+                              </div>
+                              <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                <span>
+                                  Ngày yêu cầu: <strong>{formatDateVi(cr.requestedDate)}</strong>
+                                </span>
+                                <span>
+                                  Khối lượng: <strong className="tabular-nums">{cr.pmEstimatedMandays} ngày</strong>
+                                </span>
+                                {cr.crType === "UPSELL" && !isPmRole && (
+                                  <span>
+                                    Báo giá:{" "}
+                                    <strong className="tabular-nums text-slate-900">
+                                      {formatMoney(cr.quotedPriceVnd)}
+                                    </strong>
+                                  </span>
+                                )}
+                                {linkedScope && (
+                                  <span className="text-slate-500">
+                                    Mốc: {linkedScope.title}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <span
+                              className={cn(
+                                "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold border whitespace-nowrap",
+                                isApproved
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : cr.status === "REJECTED"
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : "bg-amber-50 text-amber-800 border-amber-200"
+                              )}
+                            >
+                              {isApproved && <IconCheck className="size-3.5" />}
+                              {cr.status === "REJECTED" && <IconX className="size-3.5" />}
+                              {statusLabel}
+                            </span>
+                          </div>
+
+                          {cr.amNegotiationNote &&
+                            !isEditingThisCr &&
+                            !isRejectingThisCr && (
+                              <div
+                                className={cn(
+                                  "rounded-md border px-3 py-1.5 text-xs",
+                                  cr.status === "REJECTED"
+                                    ? "border-rose-200 bg-rose-50/70 text-rose-900"
+                                    : "border-slate-200 bg-white text-slate-700"
+                                )}
+                              >
+                                <strong className="font-semibold">
+                                  {cr.status === "REJECTED"
+                                    ? "Lý do từ chối: "
+                                    : "Ghi chú thương lượng: "}
+                                </strong>
+                                {cr.amNegotiationNote}
+                              </div>
+                            )}
+
+                          {isPendingReview &&
+                            canApproveChangeRequest &&
+                            contract.phase !== "CLOSED" &&
+                            !isEditingThisCr &&
+                            !isRejectingThisCr && (
+                              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  className="h-8 px-3 text-xs border-rose-200 text-rose-700 hover:bg-rose-50 gap-1"
+                                  onClick={() => {
+                                    setEditingCrId(null)
+                                    setRejectingCrId(cr.id)
+                                    setRejectCrReason("")
+                                  }}
+                                >
+                                  <IconX className="size-3.5" />
+                                  Từ chối
+                                </Button>
+
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={isBusy}
+                                  className="h-8 px-3 text-xs bg-white border-slate-300 text-slate-800 hover:bg-slate-100 gap-1"
+                                  onClick={() => handleStartEditCrQuote(cr)}
+                                >
+                                  <IconEdit className="size-3.5" />
+                                  Sửa báo giá
+                                </Button>
+
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={isBusy}
+                                  className="h-8 px-3.5 text-xs bg-[#0f234a] hover:bg-[#163468] text-white"
+                                  onClick={() => handleApproveChangeRequest(cr)}
+                                >
+                                  {approvingCrId === cr.id
+                                    ? "Đang duyệt..."
+                                    : "Duyệt phụ lục (+Trần ngày)"}
+                                </Button>
+                              </div>
+                            )}
+
+                          {isEditingThisCr && (
+                            <div className="rounded-md border border-blue-200 bg-white p-3.5 space-y-2.5">
+                              <div className="text-xs font-semibold text-slate-900">
+                                Cập nhật báo giá &amp; khối lượng — {cr.code}
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div className="space-y-1">
+                                  <Label className="text-[11px] text-slate-600">
+                                    Khối lượng ước tính (ngày)
+                                  </Label>
+                                  <Input
+                                    type="number"
+                                    min={0.5}
+                                    step={0.5}
+                                    value={editCrEstMd}
+                                    onChange={(e) => setEditCrEstMd(e.target.value)}
+                                    className="h-8 text-xs tabular-nums"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label className="text-[11px] text-slate-600">
+                                    Target giao PM (ngày)
+                                  </Label>
+                                  <Input
+                                    type="number"
+                                    min={0.5}
+                                    step={0.5}
+                                    value={editCrAllocMd}
+                                    onChange={(e) => setEditCrAllocMd(e.target.value)}
+                                    className="h-8 text-xs tabular-nums"
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label className="text-[11px] text-slate-600">
+                                    Giá báo khách (VNĐ)
+                                  </Label>
+                                  <Input
+                                    type="number"
+                                    min={0}
+                                    step={1_000_000}
+                                    value={editCrQuoteVnd}
+                                    onChange={(e) => setEditCrQuoteVnd(e.target.value)}
+                                    className="h-8 text-xs tabular-nums"
+                                  />
+                                  <div className="text-[10px] text-slate-500 tabular-nums">
+                                    = {formatMoney(Math.max(0, Number(editCrQuoteVnd) || 0))}
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="space-y-1">
+                                <Label className="text-[11px] text-slate-600">
+                                  Ghi chú thương lượng
+                                </Label>
+                                <Input
+                                  value={editCrNote}
+                                  onChange={(e) => setEditCrNote(e.target.value)}
+                                  placeholder="VD: Đã chốt lại báo giá với khách..."
+                                  className="h-8 text-xs"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-2 pt-1">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-xs"
+                                  disabled={isBusy}
+                                  onClick={() => setEditingCrId(null)}
+                                >
+                                  Hủy
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-7 text-xs bg-[#0f234a] hover:bg-[#163468] text-white"
+                                  disabled={isBusy}
+                                  onClick={() => handleSaveCrQuote(cr)}
+                                >
+                                  {mutatingCrId === cr.id ? "Đang lưu..." : "Lưu báo giá"}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+
+                          {isRejectingThisCr && (
+                            <div className="rounded-md border border-rose-200 bg-rose-50/50 p-3.5 space-y-2.5">
+                              <div className="text-xs font-semibold text-rose-900">
+                                Từ chối yêu cầu phát sinh — {cr.code}
+                              </div>
+                              <div className="space-y-1">
+                                <Label className="text-[11px] text-rose-900">
+                                  Lý do từ chối *
+                                </Label>
+                                <Input
+                                  value={rejectCrReason}
+                                  onChange={(e) => setRejectCrReason(e.target.value)}
+                                  placeholder="VD: Khách hàng hủy yêu cầu do vượt ngân sách..."
+                                  className="h-8 text-xs bg-white"
+                                />
+                              </div>
+                              <div className="flex justify-end gap-2 pt-1">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-xs bg-white"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setRejectingCrId(null)
+                                    setRejectCrReason("")
+                                  }}
+                                >
+                                  Hủy
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-7 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+                                  disabled={isBusy}
+                                  onClick={() => handleRejectChangeRequest(cr)}
+                                >
+                                  {mutatingCrId === cr.id
+                                    ? "Đang từ chối..."
+                                    : "Xác nhận Từ chối"}
+                                </Button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )
+        })()}
+
+        {/* ================================================================= */}
+        {/* TAB 3: LỘ TRÌNH THANH TOÁN & VAT CỦA RIÊNG DỰ ÁN                  */}
+        {/* ================================================================= */}
+        {activeTab === "billing" && !isPmRole && (() => {
+          const collectedAmount = contract.installments
+            .filter((i) => i.paymentStatus === "PAID")
+            .reduce((sum, i) => sum + Number(i.amount || 0), 0)
+          return (
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <IconReceipt className="size-4 text-blue-200" />
+                    <h2 className="text-base font-semibold text-white">
+                      Lộ trình Thanh toán &amp; Hóa đơn VAT — {contract.contractCode}
+                    </h2>
+                    <span className="rounded-md bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white">
+                      {paidInstallmentCount}/{contract.installments.length} đợt đã thu
+                    </span>
+                  </div>
+                  <p className="text-xs text-blue-100/90 mt-1">
+                    Tổng giá trị HĐ (gồm VAT {contract.vatRatePercent ?? 0}%):{" "}
+                    <strong className="text-white tabular-nums">
+                      {formatMoney(metrics.totalContractValue)}
+                    </strong>{" "}
+                    • Đã thu:{" "}
+                    <strong className="text-emerald-300 tabular-nums">
+                      {formatMoney(collectedAmount)}
+                    </strong>{" "}
+                    • Còn lại:{" "}
+                    <strong className="text-amber-200 tabular-nums">
+                      {formatMoney(Math.max(0, metrics.totalContractValue - collectedAmount))}
+                    </strong>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={contract.phase === "CLOSED"}
+                    onClick={() => {
+                      setVatRateDraft(String(contract.vatRatePercent ?? 0))
+                      setVatModalOpen(true)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-semibold text-white transition-colors disabled:opacity-60"
+                  >
+                    <span>Sửa Thuế VAT: {contract.vatRatePercent ?? 0}%</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveScreen("billing-vat")}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#0f234a] transition-colors"
+                  >
+                    <span>Mở sổ Tài chính toàn công ty</span>
+                    <IconArrowUpRight className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[13px] font-medium text-slate-500">
+                      <th className="py-3 pl-5 pr-3">Đợt thanh toán</th>
+                      <th className="py-3 px-3 text-right">Tỷ lệ</th>
+                      <th className="py-3 px-3 text-right">Giá trị đợt (gồm VAT)</th>
+                      <th className="py-3 px-3">Mốc bàn giao liên kết</th>
+                      <th className="py-3 px-3">Hạn thanh toán</th>
+                      <th className="py-3 px-3">Hóa đơn VAT</th>
+                      <th className="py-3 px-3">Trạng thái thu</th>
+                      <th className="py-3 pl-3 pr-5 text-right sticky right-0 bg-white">
+                        Thao tác
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {contract.installments.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={8}
+                          className="py-8 text-center text-slate-500 text-sm"
+                        >
+                          Hợp đồng này chưa có đợt thanh toán nào.
+                        </td>
+                      </tr>
+                    ) : (
+                      contract.installments.map((inst) => {
+                        const isPaid = inst.paymentStatus === "PAID"
+                        const isOverdue = inst.paymentStatus === "OVERDUE"
+                        return (
+                          <tr
+                            key={inst.id}
+                            className="hover:bg-slate-50/80 whitespace-nowrap"
+                          >
+                            <td className="py-3.5 pl-5 pr-3 font-semibold text-slate-900">
+                              {inst.name}
+                            </td>
+                            <td className="py-3.5 px-3 text-right tabular-nums text-slate-600">
+                              {inst.percentage}%
+                            </td>
+                            <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
+                              {formatMoney(inst.amount)}
+                            </td>
+                            <td className="py-3.5 px-3 text-slate-600 max-w-[240px] truncate" title={inst.triggerMilestoneName || "—"}>
+                              {inst.triggerMilestoneName || "—"}
+                            </td>
+                            <td className="py-3.5 px-3 tabular-nums text-slate-600">
+                              {formatDateVi(inst.dueDate)}
+                            </td>
+                            <td className="py-3.5 px-3 text-xs">
+                              {inst.vatInvoiceStatus === "ISSUED" ? (
+                                <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 border border-emerald-200">
+                                  ✓ Đã xuất {inst.vatInvoiceNumber ? `(#${inst.vatInvoiceNumber})` : ""}
+                                </span>
+                              ) : inst.vatInvoiceStatus === "SENT_TO_ACCOUNTANT" ? (
+                                <span className="inline-flex items-center rounded bg-blue-50 px-2 py-0.5 font-medium text-blue-700 border border-blue-200">
+                                  Đã gửi kế toán
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Chưa xuất VAT</span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-3">
+                              {isPaid ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold">
+                                  <IconCheck className="size-3.5" />
+                                  Đã thu {inst.paidDate ? `(${formatDateVi(inst.paidDate)})` : ""}
+                                </span>
+                              ) : isOverdue ? (
+                                <span className="inline-flex items-center rounded-md bg-red-50 text-red-700 border border-red-200 px-2.5 py-0.5 text-xs font-semibold">
+                                  Quá hạn thu
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 text-xs font-medium">
+                                  Chờ thanh toán
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
+                              {!isPaid && contract.phase !== "CLOSED" ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={
+                                    payingInstallmentId === inst.id ||
+                                    payInstallmentMutation.isPending
+                                  }
+                                  onClick={() =>
+                                    handleMarkInstallmentPaid(inst.id, inst.name)
+                                  }
+                                  className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
+                                >
+                                  {payingInstallmentId === inst.id
+                                    ? "Đang lưu..."
+                                    : "✓ Xác nhận đã thu"}
+                                </Button>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600">
+                <span>
+                  Quỹ dự phòng rủi ro 50%:{" "}
+                  <strong className="text-slate-900 tabular-nums">
+                    {metrics.cumulativeRiskReserveMd >= 0
+                      ? `+${metrics.cumulativeRiskReserveMd} ngày`
+                      : `${metrics.cumulativeRiskReserveMd} ngày`}
+                  </strong>
+                </span>
+                <span>
+                  Quỹ thưởng 50% đã mở khóa:{" "}
+                  <strong className="text-emerald-700 tabular-nums">
+                    {metrics.unlockedBonusMd > 0
+                      ? `+${metrics.unlockedBonusMd} ngày`
+                      : "0 ngày"}
+                  </strong>
+                </span>
+                <span>
+                  Hỗ trợ 0đ (1:1 • Tách cột riêng):{" "}
+                  <strong className="text-slate-900 tabular-nums">
+                    {metrics.totalFreeSupportRealMd} ngày ({metrics.totalFreeSupportCount} lần)
+                  </strong>
+                </span>
+              </div>
+            </div>
+          )
+        })()}
+
+        {/* ================================================================= */}
+        {/* TAB 4: HỒ SƠ, FILE HỢP ĐỒNG / SRS & LỊCH SỬ NGÀY CÔNG             */}
+        {/* ================================================================= */}
+        {activeTab === "docs" && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Cột trái (7/12): File Hợp đồng / SRS / Drive */}
+            <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <IconFileText className="size-4 text-blue-200" />
+                    <h2 className="text-base font-semibold text-white">
+                      Hồ sơ &amp; File Hợp đồng / SRS đính kèm
+                    </h2>
+                    <span className="rounded-md bg-white/15 border border-white/25 px-2 py-0.5 text-xs font-semibold">
+                      {(contract.documents || []).length} tài liệu
+                    </span>
+                  </div>
+                  <p className="text-xs text-blue-100/90 mt-0.5">
+                    Xem trực tiếp hoặc tải xuống bản scan Hợp đồng, phụ lục SRS và biên bản nghiệm thu.
+                  </p>
+                </div>
+
+                {contract.googleDriveUrl?.trim() && (
+                  <a
+                    href={contract.googleDriveUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#0f234a] transition-colors"
+                  >
+                    <IconBrandGoogleDrive className="size-4 text-emerald-600" />
+                    <span>Mở Google Drive</span>
+                    <IconExternalLink className="size-3.5" />
+                  </a>
+                )}
+              </div>
+
+              {/* Thanh upload file mới */}
+              {contract.phase !== "CLOSED" && (
+                <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center gap-2.5">
+                  <Select
+                    value={docUploadCategory}
+                    onValueChange={(v) =>
+                      setDocUploadCategory(v as ProjectDocCategory)
+                    }
+                  >
+                    <SelectTrigger className="h-9 w-[200px] text-xs bg-white">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="CONTRACT_SCAN" className="text-xs">
+                        Bản scan Hợp đồng
+                      </SelectItem>
+                      <SelectItem value="SCOPE_SRS" className="text-xs">
+                        Phụ lục Scope / SRS
+                      </SelectItem>
+                      <SelectItem value="CLIENT_INPUT" className="text-xs">
+                        Tài liệu khách gửi
+                      </SelectItem>
+                      <SelectItem value="OTHER" className="text-xs">
+                        Hồ sơ / Biên bản khác
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+
+                  <input
+                    ref={docUploadInputRef}
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0]
+                      if (f) void handleUploadContractDocument(f)
+                      e.target.value = ""
+                    }}
+                  />
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={
+                      uploadScanMutation.isPending ||
+                      addDocumentMutation.isPending
+                    }
+                    onClick={() => docUploadInputRef.current?.click()}
+                    className="h-9 px-3.5 text-xs bg-[#0f234a] hover:bg-[#163468] text-white gap-1.5"
+                  >
+                    <IconUpload className="size-3.5" />
+                    <span>
+                      {uploadScanMutation.isPending ||
+                        addDocumentMutation.isPending
+                        ? "Đang tải lên..."
+                        : "Tải file lên hệ thống"}
+                    </span>
+                  </Button>
+                  <span className="text-[11px] text-slate-500">
+                    Hỗ trợ PDF, Ảnh, Word, Excel (tối đa 15MB)
+                  </span>
+                </div>
+              )}
+
+              <div className="p-5">
+                {(contract.documents || []).length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 p-8 text-center text-sm text-slate-500">
+                    Chưa có file đính kèm nào trên hệ thống cho hợp đồng này.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg overflow-hidden">
+                    {(contract.documents || []).map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="p-3.5 bg-white hover:bg-slate-50/70 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="inline-flex size-9 items-center justify-center rounded-lg bg-slate-100 text-[#0f234a] shrink-0">
+                            <IconFileText className="size-5" />
+                          </span>
+                          <div className="min-w-0">
+                            <div
+                              className="text-sm font-semibold text-slate-900 truncate"
+                              title={doc.fileName}
+                            >
+                              {doc.fileName}
+                            </div>
+                            <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 mt-0.5">
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                                {DOC_CATEGORY_LABELS[doc.category] || "Hồ sơ"}
+                              </span>
+                              <span>{doc.fileSize}</span>
+                              <span>• {formatDateVi(doc.uploadedAt)}</span>
+                              <span>• {doc.uploadedBy}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {doc.url ? (
+                            <a
+                              href={doc.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white hover:bg-slate-100 px-2.5 py-1.5 text-xs font-semibold text-[#0f234a]"
+                              title="Xem hoặc tải xuống tài liệu"
+                            >
+                              <IconDownload className="size-3.5" />
+                              <span>Xem / Tải</span>
+                            </a>
+                          ) : (
+                            <span className="text-xs text-slate-400 px-2">
+                              Chưa có file
+                            </span>
+                          )}
+
+                          {!isPmRole &&
+                            contract.phase !== "CLOSED" &&
+                            isUuidString(doc.id) && (
+                              <button
+                                type="button"
+                                disabled={deleteDocumentMutation.isPending}
+                                onClick={async () => {
+                                  try {
+                                    await deleteDocumentMutation.mutateAsync({
+                                      id: contract.id,
+                                      docId: doc.id,
+                                    })
+                                    invalidateCurrentContract()
+                                    toast.success(
+                                      `Đã gỡ tài liệu "${doc.fileName}"`
+                                    )
+                                  } catch {
+                                    toast.error("Không thể xóa tài liệu này")
+                                  }
+                                }}
+                                className="inline-flex size-8 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200"
+                                title="Xóa tài liệu"
+                              >
+                                <IconTrash className="size-3.5" />
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Cột phải (5/12): Lịch sử cập nhật ngày công toàn Dự án */}
+            <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconHistory className="size-4 text-blue-200" />
+                  <h2 className="text-base font-semibold text-white">
+                    Lịch sử cập nhật ngày công
+                  </h2>
+                </div>
+                <span className="rounded-md bg-white/15 border border-white/25 px-2 py-0.5 text-xs font-semibold tabular-nums">
+                  {allProgressLogs.length} lượt
+                </span>
+              </div>
+
+              <div className="p-4 max-h-[540px] overflow-y-auto space-y-2.5">
+                {allProgressLogs.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
+                    Chưa có nhật ký cập nhật ngày công nào cho dự án này.
+                  </div>
+                ) : (
+                  allProgressLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50/40 p-3 flex items-start justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-[#0f234a] px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                            {log.scopeCode}
+                          </span>
+                          <span className="font-semibold text-slate-900 leading-snug">
+                            {log.note || "Cập nhật tiến độ ngày công"}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {formatDateTimeVi(log.updatedAt)} • Bởi: {log.updatedBy}
+                        </div>
+                      </div>
+                      <span className="rounded bg-white border border-slate-200 px-2 py-1 font-mono text-xs font-bold text-slate-800 whitespace-nowrap shrink-0">
+                        {log.deltaMandays
+                          ? `+${log.deltaMandays} ngày`
+                          : `${log.newActualMandays} ngày`}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ===================================================================== */}
@@ -1177,13 +2671,6 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             (() => {
               const four = getMilestoneFourMetrics(activeScope, contract)
               const picName = activeScope.ownerPic || contract.pmOwner
-              const handoverEstMd = Number(
-                activeScope.handoverEstimatedMandays ?? 2
-              )
-              const codeEstMd = Math.max(
-                0,
-                four.estimateMandays - handoverEstMd
-              )
               const linkedInstallments = four.linkedInstallments
               const unpaidLinkedInstallments = linkedInstallments.filter(
                 (i) => i.paymentStatus !== "PAID"
@@ -1231,7 +2718,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     </SheetTitle>
                     <SheetDescription className="text-sm text-slate-600 mt-0.5">
                       Người phụ trách: <strong className="text-slate-900">{picName}</strong> • Hạn bàn giao:{" "}
-                      <strong className="text-slate-900">{activeScope.dueDate || "Chưa gán"}</strong>
+                      <strong className="text-slate-900">{formatDateVi(activeScope.dueDate, "Chưa gán")}</strong>
                     </SheetDescription>
                   </SheetHeader>
 
@@ -1263,7 +2750,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                         {four.estimateMandays} ngày
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        {codeEstMd} lập trình + {handoverEstMd} bàn giao
+                        Gộp lập trình &amp; bàn giao
                       </div>
                     </div>
                     <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
@@ -1308,14 +2795,13 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     >
                       <div>
                         <span className="font-semibold">
-                          Quỹ thưởng 50% Mốc {activeScope.code} (+{four.bonusSplit50Md} MD ={" "}
-                          {formatMoney(four.teamBonus50Vnd)}):
+                          Quỹ thưởng 50% Mốc {activeScope.code} (+{four.bonusSplit50Md} ngày):
                         </span>{" "}
                         {four.bonusUnlockStatus === "DISBURSED" ? (
                           <span className="font-semibold text-emerald-800">
                             Đã thực chi
                             {activeScope.bonusDisbursedAt
-                              ? ` ngày ${activeScope.bonusDisbursedAt}`
+                              ? ` ngày ${formatDateVi(activeScope.bonusDisbursedAt)}`
                               : ""}
                           </span>
                         ) : four.bonusUnlockStatus === "CLAWBACK_PENDING" ? (
@@ -1330,8 +2816,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                           <span className="text-amber-800 font-medium">
                             {unpaidLinkedInstallments.length > 0
                               ? `Mốc đã Finish • Chờ khách thanh toán: ${unpaidLinkedInstallments
-                                  .map((i) => i.name.split("(")[0].trim())
-                                  .join(", ")}`
+                                .map((i) => i.name.split("(")[0].trim())
+                                .join(", ")}`
                               : "Mốc đã Finish • Chờ thu đủ công nợ các Đợt thanh toán hợp đồng"}
                           </span>
                         ) : (
@@ -1371,7 +2857,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                               }
                               toast.error(
                                 axiosErr?.response?.data?.errors?.[0]?.message ||
-                                  "Không thể xác nhận thực chi thưởng"
+                                "Không thể xác nhận thực chi thưởng"
                               )
                             }
                           }}
@@ -1432,7 +2918,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             }
                             toast.error(
                               axiosErr?.response?.data?.errors?.[0]?.message ||
-                                "Không thể Finish Mốc"
+                              "Không thể Finish Mốc"
                             )
                           }
                         }}
@@ -1538,7 +3024,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                               }
                               toast.error(
                                 axiosErr?.response?.data?.errors?.[0]?.message ||
-                                  "Không thể Reopen Mốc"
+                                "Không thể Reopen Mốc"
                               )
                             }
                           }}
@@ -1558,11 +3044,18 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                       <div className="grid grid-cols-2 gap-3 text-xs">
                         <div>
                           <Label className="text-xs text-slate-600">Người phụ trách</Label>
-                          <Input
-                            value={editPic}
-                            onChange={(e) => setEditPic(e.target.value)}
-                            className="h-9 text-sm bg-white mt-1"
-                          />
+                          <Select value={editPic} onValueChange={setEditPic}>
+                            <SelectTrigger className="h-9 text-sm bg-white mt-1">
+                              <SelectValue placeholder="Chọn nhân sự phụ trách" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {picDropdownOptions.map((opt) => (
+                                <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                                  {opt.label}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
                         </div>
                         <div>
                           <Label className="text-xs text-slate-600">Hạn bàn giao</Label>
@@ -1599,27 +3092,14 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             />
                           </div>
                         )}
-                        <div>
+                        <div className="col-span-2">
                           <Label className="text-xs text-slate-600">
-                            3a. Ước tính Lập trình (ngày)
+                            3. PM ước tính — gộp lập trình &amp; bàn giao (ngày)
                           </Label>
                           <Input
                             type="number"
-                            value={editCodeEstMd}
-                            onChange={(e) => setEditCodeEstMd(e.target.value)}
-                            className="h-9 text-sm bg-white mt-1"
-                          />
-                        </div>
-                        <div>
-                          <Label className="text-xs text-slate-600">
-                            3b. Ước tính Bàn giao (ngày)
-                          </Label>
-                          <Input
-                            type="number"
-                            value={editHandoverEstMd}
-                            onChange={(e) =>
-                              setEditHandoverEstMd(e.target.value)
-                            }
+                            value={editEstMd}
+                            onChange={(e) => setEditEstMd(e.target.value)}
                             className="h-9 text-sm bg-white mt-1"
                           />
                         </div>
@@ -1832,8 +3312,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             50% Đưa vào Quỹ Dự phòng Rủi ro Dự án
                           </div>
                           <div className="text-sm font-mono font-bold text-slate-900 mt-1">
-                            +{four.riskReserve50Md} ngày (
-                            {formatMoney(four.riskBuffer50Vnd)})
+                            +{four.riskReserve50Md} ngày
                           </div>
                           <div className="text-xs text-slate-500 mt-1">
                             Giữ lại để bù trừ nếu Mốc sau vượt trần
@@ -1845,8 +3324,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             50% Thưởng Đội Dự Án (Theo Mốc)
                           </div>
                           <div className="text-sm font-mono font-bold text-emerald-900 mt-1">
-                            +{four.bonusSplit50Md} ngày (
-                            {formatMoney(four.teamBonus50Vnd)})
+                            +{four.bonusSplit50Md} ngày
                           </div>
                           <div className="text-xs text-slate-600 mt-1">
                             {four.bonusUnlockStatus === "DISBURSED"
@@ -1926,7 +3404,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                       toast.error(
                                         axiosErr?.response?.data?.errors?.[0]
                                           ?.message ||
-                                          "Không thể xác nhận đã thu tiền"
+                                        "Không thể xác nhận đã thu tiền"
                                       )
                                     }
                                   }}
@@ -1963,6 +3441,13 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                           const isApproved =
                             cr.status === "APPROVED_UPSELL" ||
                             cr.status === "APPROVED_FREE_GOODWILL"
+                          const isPendingReview =
+                            cr.status === "AM_QUOTING" ||
+                            cr.status === "PM_ESTIMATING"
+                          const isEditingThisCr = editingCrId === cr.id
+                          const isRejectingThisCr = rejectingCrId === cr.id
+                          const isBusy =
+                            approvingCrId === cr.id || mutatingCrId === cr.id
                           const statusLabel =
                             cr.status === "APPROVED_FREE_GOODWILL"
                               ? "Đã duyệt hỗ trợ 0đ"
@@ -1974,37 +3459,41 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                           return (
                             <div
                               key={cr.id}
-                              className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 flex items-center justify-between gap-3 text-xs"
+                              className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3 text-xs"
                             >
-                              <div className="min-w-0">
-                                <div className="text-sm font-semibold text-slate-900 leading-snug">
-                                  {cr.code}: {cr.title}
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-sm font-semibold text-slate-900 leading-snug">
+                                    {cr.code}: {cr.title}
+                                  </div>
+                                  <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                    <span>
+                                      Loại:{" "}
+                                      {cr.crType === "FREE_SUPPORT"
+                                        ? "Hỗ trợ 0đ (1:1 • ≤ 1 MD/mốc)"
+                                        : "Phụ lục thu phí"}
+                                    </span>
+                                    <span>•</span>
+                                    <span>
+                                      Khối lượng:{" "}
+                                      <strong className="text-slate-700">
+                                        {cr.pmEstimatedMandays} ngày
+                                      </strong>
+                                    </span>
+                                    {cr.crType === "UPSELL" && roleView !== "PM" && (
+                                      <>
+                                        <span>•</span>
+                                        <span>
+                                          Báo giá:{" "}
+                                          <strong className="text-slate-900 tabular-nums">
+                                            {formatMoney(cr.quotedPriceVnd)}
+                                          </strong>
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="text-xs text-slate-500 mt-1">
-                                  Loại:{" "}
-                                  {cr.crType === "FREE_SUPPORT"
-                                    ? "Hỗ trợ 0đ (1:1 • ≤ 1 MD/mốc)"
-                                    : "Phụ lục thu phí"}{" "}
-                                  • Khối lượng:{" "}
-                                  <strong className="text-slate-700">
-                                    {cr.pmEstimatedMandays} ngày
-                                  </strong>
-                                </div>
-                              </div>
-                              {(cr.status === "AM_QUOTING" ||
-                                cr.status === "PM_ESTIMATING") &&
-                              canApproveChangeRequest ? (
-                                <Button
-                                  size="sm"
-                                  disabled={approvingCrId === cr.id}
-                                  className="h-8 text-xs bg-slate-900 hover:bg-slate-800 text-white whitespace-nowrap shrink-0"
-                                  onClick={() => handleApproveChangeRequest(cr)}
-                                >
-                                  {approvingCrId === cr.id
-                                    ? "Đang duyệt..."
-                                    : "Duyệt phụ lục (+Trần ngày)"}
-                                </Button>
-                              ) : (
+
                                 <span
                                   className={cn(
                                     "inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold whitespace-nowrap shrink-0 border",
@@ -2018,8 +3507,210 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   {isApproved && (
                                     <IconCheck className="size-3.5 shrink-0" />
                                   )}
+                                  {cr.status === "REJECTED" && (
+                                    <IconX className="size-3.5 shrink-0" />
+                                  )}
                                   {statusLabel}
                                 </span>
+                              </div>
+
+                              {/* Hiển thị Lý do từ chối hoặc Ghi chú thương lượng nếu có */}
+                              {cr.amNegotiationNote && !isEditingThisCr && !isRejectingThisCr && (
+                                <div
+                                  className={cn(
+                                    "rounded-md border px-2.5 py-1.5 text-[11px] leading-relaxed",
+                                    cr.status === "REJECTED"
+                                      ? "border-rose-200 bg-rose-50/70 text-rose-900"
+                                      : "border-slate-200 bg-white text-slate-700"
+                                  )}
+                                >
+                                  <strong className="font-semibold">
+                                    {cr.status === "REJECTED"
+                                      ? "Lý do từ chối: "
+                                      : "Ghi chú thương lượng: "}
+                                  </strong>
+                                  {cr.amNegotiationNote}
+                                </div>
+                              )}
+
+                              {/* Hàng nút hành động: Duyệt / Sửa báo giá / Từ chối */}
+                              {isPendingReview &&
+                                canApproveChangeRequest &&
+                                contract.phase !== "CLOSED" &&
+                                !isEditingThisCr &&
+                                !isRejectingThisCr && (
+                                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-slate-200/70">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={isBusy}
+                                      className="h-7 px-2.5 text-xs border-rose-200 text-rose-700 hover:bg-rose-50 gap-1"
+                                      onClick={() => {
+                                        setEditingCrId(null)
+                                        setRejectingCrId(cr.id)
+                                        setRejectCrReason("")
+                                      }}
+                                    >
+                                      <IconX className="size-3.5" />
+                                      Từ chối
+                                    </Button>
+
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={isBusy}
+                                      className="h-7 px-2.5 text-xs bg-white border-slate-300 text-slate-800 hover:bg-slate-100 gap-1"
+                                      onClick={() => handleStartEditCrQuote(cr)}
+                                    >
+                                      <IconEdit className="size-3.5" />
+                                      Sửa báo giá
+                                    </Button>
+
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={isBusy}
+                                      className="h-7 px-3 text-xs bg-primary hover:bg-primary/90 text-white whitespace-nowrap"
+                                      onClick={() => handleApproveChangeRequest(cr)}
+                                    >
+                                      {approvingCrId === cr.id
+                                        ? "Đang duyệt..."
+                                        : "Duyệt phụ lục (+Trần ngày)"}
+                                    </Button>
+                                  </div>
+                                )}
+
+                              {/* Form Sửa báo giá inline */}
+                              {isEditingThisCr && (
+                                <div className="rounded-md border border-blue-200 bg-white p-3 space-y-2.5">
+                                  <div className="text-xs font-semibold text-slate-900">
+                                    Cập nhật báo giá &amp; khối lượng — {cr.code}
+                                  </div>
+                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                    <div className="space-y-1">
+                                      <Label className="text-[11px] text-slate-600">
+                                        Khối lượng ước tính (ngày)
+                                      </Label>
+                                      <Input
+                                        type="number"
+                                        min={0.5}
+                                        step={0.5}
+                                        value={editCrEstMd}
+                                        onChange={(e) => setEditCrEstMd(e.target.value)}
+                                        className="h-8 text-xs tabular-nums"
+                                      />
+                                    </div>
+                                    <div className="space-y-1">
+                                      <Label className="text-[11px] text-slate-600">
+                                        Target giao PM (ngày)
+                                      </Label>
+                                      <Input
+                                        type="number"
+                                        min={0.5}
+                                        step={0.5}
+                                        value={editCrAllocMd}
+                                        onChange={(e) => setEditCrAllocMd(e.target.value)}
+                                        className="h-8 text-xs tabular-nums"
+                                      />
+                                    </div>
+                                    <div className="space-y-1">
+                                      <Label className="text-[11px] text-slate-600">
+                                        Giá báo khách (VNĐ)
+                                      </Label>
+                                      <Input
+                                        type="number"
+                                        min={0}
+                                        step={1_000_000}
+                                        value={editCrQuoteVnd}
+                                        onChange={(e) => setEditCrQuoteVnd(e.target.value)}
+                                        className="h-8 text-xs tabular-nums"
+                                      />
+                                      <div className="text-[10px] text-slate-500 tabular-nums">
+                                        = {formatMoney(Math.max(0, Number(editCrQuoteVnd) || 0))}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="space-y-1">
+                                    <Label className="text-[11px] text-slate-600">
+                                      Ghi chú thương lượng (tùy chọn)
+                                    </Label>
+                                    <Input
+                                      value={editCrNote}
+                                      onChange={(e) => setEditCrNote(e.target.value)}
+                                      placeholder="VD: Đã chốt lại báo giá với khách sau khi giảm bớt màn hình xuất PDF..."
+                                      className="h-8 text-xs"
+                                    />
+                                  </div>
+                                  <div className="flex justify-end gap-2 pt-1">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 text-xs"
+                                      disabled={isBusy}
+                                      onClick={() => setEditingCrId(null)}
+                                    >
+                                      Hủy
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      className="h-7 text-xs bg-primary hover:bg-primary/90 text-white"
+                                      disabled={isBusy}
+                                      onClick={() => handleSaveCrQuote(cr)}
+                                    >
+                                      {mutatingCrId === cr.id ? "Đang lưu..." : "Lưu báo giá"}
+                                    </Button>
+                                  </div>
+                                </div>
+                              )}
+
+                              {/* Form Từ chối kèm lý do inline */}
+                              {isRejectingThisCr && (
+                                <div className="rounded-md border border-rose-200 bg-rose-50/50 p-3 space-y-2.5">
+                                  <div className="text-xs font-semibold text-rose-900">
+                                    Từ chối yêu cầu phát sinh — {cr.code}
+                                  </div>
+                                  <div className="space-y-1">
+                                    <Label className="text-[11px] text-rose-900">
+                                      Lý do từ chối *
+                                    </Label>
+                                    <Input
+                                      value={rejectCrReason}
+                                      onChange={(e) => setRejectCrReason(e.target.value)}
+                                      placeholder="VD: Khách hàng hủy yêu cầu do vượt ngân sách / dời sang giai đoạn 2..."
+                                      className="h-8 text-xs bg-white"
+                                    />
+                                  </div>
+                                  <div className="flex justify-end gap-2 pt-1">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-7 text-xs bg-white"
+                                      disabled={isBusy}
+                                      onClick={() => {
+                                        setRejectingCrId(null)
+                                        setRejectCrReason("")
+                                      }}
+                                    >
+                                      Hủy
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      className="h-7 text-xs bg-rose-600 hover:bg-rose-700 text-white"
+                                      disabled={isBusy}
+                                      onClick={() => handleRejectChangeRequest(cr)}
+                                    >
+                                      {mutatingCrId === cr.id
+                                        ? "Đang từ chối..."
+                                        : "Xác nhận Từ chối"}
+                                    </Button>
+                                  </div>
+                                </div>
                               )}
                             </div>
                           )
@@ -2050,7 +3741,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                 {log.note}
                               </div>
                               <div className="text-xs text-slate-500 mt-1">
-                                {log.updatedAt} • Bởi: {log.updatedBy}
+                                {formatDateTimeVi(log.updatedAt)} • Bởi: {log.updatedBy}
                               </div>
                             </div>
                             <span className="rounded bg-slate-100 px-2.5 py-1 font-mono text-xs font-bold text-slate-800 whitespace-nowrap shrink-0">
@@ -2203,7 +3894,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                   </span>
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  Lộ trình: {contract.startDate || "—"} → {contract.expectedEndDate || "—"}
+                  Lộ trình: {formatDateVi(contract.startDate)} → {formatDateVi(contract.expectedEndDate)}
                 </div>
               </div>
             </label>
@@ -2215,7 +3906,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 onCheckedChange={(v) =>
                   void handlePersistKickoffPatch({
                     handoverEstimateConfirmed: Boolean(v),
-                    handoverEstimateMandays: v ? totalHandoverEstMd || 4 : 0,
+                    handoverEstimateMandays: 0,
                   })
                 }
               />
@@ -2240,7 +3931,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                   </span>
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  Tổng thời gian bàn giao đã tính: {totalHandoverEstMd} ngày.
+                  Tổng ước tính PM (đã gộp bàn giao): {metrics.effectiveEstimateMandays} ngày.
                 </div>
               </div>
             </label>
@@ -2304,7 +3995,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                           }
                           toast.error(
                             axiosErr?.response?.data?.errors?.[0]?.message ||
-                              "Không thể xác nhận thu Tạm ứng Đợt 1"
+                            "Không thể xác nhận thu Tạm ứng Đợt 1"
                           )
                         }
                       }}
@@ -2336,7 +4027,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                       }
                       toast.error(
                         axiosErr?.response?.data?.errors?.[0]?.message ||
-                          "Chưa đủ điều kiện Start Dự Án"
+                        "Chưa đủ điều kiện Start Dự Án"
                       )
                     }
                   }}
@@ -2378,10 +4069,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
               <Checkbox
                 checked={contract.handover.sourceCodeDelivered}
+                disabled={contract.phase === "CLOSED" || updateContractMutation.isPending}
                 onCheckedChange={(v) =>
-                  handleUpdateHandoverDraft({
-                    sourceCodeDelivered: Boolean(v),
-                  })
+                  void handlePersistHandoverPatch(
+                    { sourceCodeDelivered: Boolean(v) },
+                    "Đã lưu trạng thái bàn giao mã nguồn vào cơ sở dữ liệu!"
+                  )
                 }
               />
               <div>
@@ -2397,10 +4090,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             <label className="flex items-start gap-3 rounded-lg border border-slate-200 p-3.5 cursor-pointer hover:bg-slate-50">
               <Checkbox
                 checked={contract.handover.userGuideAndVideoDelivered}
+                disabled={contract.phase === "CLOSED" || updateContractMutation.isPending}
                 onCheckedChange={(v) =>
-                  handleUpdateHandoverDraft({
-                    userGuideAndVideoDelivered: Boolean(v),
-                  })
+                  void handlePersistHandoverPatch(
+                    { userGuideAndVideoDelivered: Boolean(v) },
+                    "Đã lưu trạng thái bàn giao HDSD & Video vào cơ sở dữ liệu!"
+                  )
                 }
               />
               <div>
@@ -2417,10 +4112,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
               <label className="flex items-start gap-3 cursor-pointer">
                 <Checkbox
                   checked={contract.handover.signedAcceptanceScanUploaded}
+                  disabled={contract.phase === "CLOSED" || updateContractMutation.isPending}
                   onCheckedChange={(v) =>
-                    handleUpdateHandoverDraft({
-                      signedAcceptanceScanUploaded: Boolean(v),
-                    })
+                    void handlePersistHandoverPatch(
+                      { signedAcceptanceScanUploaded: Boolean(v) },
+                      "Đã lưu trạng thái Biên bản nghiệm thu vào cơ sở dữ liệu!"
+                    )
                   }
                 />
                 <div className="flex-1">
@@ -2449,18 +4146,40 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     const file = e.target.files?.[0]
                     if (!file) return
                     try {
-                      await uploadScanMutation.mutateAsync({
+                      const uploaded = await uploadScanMutation.mutateAsync({
                         data: {
                           file,
                           contract_id: contract.id,
                           category: "ACCEPTANCE",
                         },
                       })
-                      handleUpdateHandoverDraft({
-                        signedAcceptanceScanUploaded: true,
-                        acceptanceScanFileName: file.name,
-                      })
-                      toast.success(`Đã đính kèm bản scan BBNT: ${file.name}`)
+                      const fileData = uploaded?.data
+                      const fileUrl =
+                        fileData?.url ||
+                        (fileData?.file_id ? `/api/v1/files/${fileData.file_id}` : "")
+                      if (fileUrl) {
+                        const readableSize =
+                          file.size >= 1024 * 1024
+                            ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
+                            : `${Math.max(1, Math.round(file.size / 1024))} KB`
+                        await addDocumentMutation.mutateAsync({
+                          id: contract.id,
+                          data: {
+                            doc_type: "ACCEPTANCE",
+                            title: file.name,
+                            url: fileUrl,
+                            file_id: fileData?.file_id || null,
+                            file_size: readableSize,
+                          },
+                        })
+                      }
+                      await handlePersistHandoverPatch(
+                        {
+                          signedAcceptanceScanUploaded: true,
+                          acceptanceScanFileName: file.name,
+                        },
+                        `Đã lưu bản scan BBNT "${file.name}" vào cơ sở dữ liệu!`
+                      )
                     } catch {
                       toast.error(`Không thể tải tệp "${file.name}" lên máy chủ`)
                     }
@@ -2567,7 +4286,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     }
                     toast.error(
                       axiosErr?.response?.data?.errors?.[0]?.message ||
-                        "Chưa đủ điều kiện Gatekeeper #2 để đóng dự án"
+                      "Chưa đủ điều kiện Gatekeeper #2 để đóng dự án"
                     )
                   }
                 }}
@@ -2576,8 +4295,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 {contract.phase === "CLOSED"
                   ? "✓ Dự án đã đóng & Quyết toán hoàn tất"
                   : !metrics.canCloseProject
-                  ? "Chưa đủ 5 điều kiện Gatekeeper #2 để Đóng Dự Án"
-                  : "Chốt Quyết Toán 50/50 & Đóng Dự Án"}
+                    ? "Chưa đủ 5 điều kiện Gatekeeper #2 để Đóng Dự Án"
+                    : "Chốt Quyết Toán 50/50 & Đóng Dự Án"}
               </Button>
             </div>
           </div>
@@ -2630,12 +4349,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
               <Label className="text-xs">Người phụ trách</Label>
               <Select value={newScopePic} onValueChange={setNewScopePic}>
                 <SelectTrigger className="h-8 text-xs mt-1">
-                  <SelectValue />
+                  <SelectValue placeholder="Chọn nhân sự phụ trách" />
                 </SelectTrigger>
                 <SelectContent>
-                  {PIC_SUGGESTIONS.map((p) => (
-                    <SelectItem key={p} value={p} className="text-xs">
-                      {p}
+                  {picDropdownOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -2661,21 +4380,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 className="h-8 text-xs mt-1"
               />
             </div>
-            <div>
-              <Label className="text-xs">3a. Ước tính lập trình (ngày)</Label>
+            <div className="col-span-2">
+              <Label className="text-xs">3. PM ước tính — gộp lập trình &amp; bàn giao (ngày)</Label>
               <Input
                 type="number"
-                value={newScopeCodeEstMd}
-                onChange={(e) => setNewScopeCodeEstMd(e.target.value)}
-                className="h-8 text-xs mt-1"
-              />
-            </div>
-            <div>
-              <Label className="text-xs">3b. Ước tính bàn giao (ngày)</Label>
-              <Input
-                type="number"
-                value={newScopeHandoverEstMd}
-                onChange={(e) => setNewScopeHandoverEstMd(e.target.value)}
+                value={newScopeEstMd}
+                onChange={(e) => setNewScopeEstMd(e.target.value)}
                 className="h-8 text-xs mt-1"
               />
             </div>
@@ -2798,6 +4508,103 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
         </DialogContent>
       </Dialog>
 
+      {/* DIALOG: + LOG MD NHANH 1-CLICK TỪ DÒNG MỐC */}
+      <Dialog
+        open={Boolean(quickLogScope)}
+        onOpenChange={(open) => !open && setQuickLogScopeId(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          {quickLogScope &&
+            (() => {
+              const four = getMilestoneFourMetrics(quickLogScope, contract)
+              return (
+                <>
+                  <DialogHeader>
+                    <DialogTitle className="text-base">
+                      Cập nhật nhanh Ngày công — {quickLogScope.code}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs">
+                      {quickLogScope.title} • Hiện tại:{" "}
+                      <strong className="text-slate-900">
+                        {four.realMandays} /{" "}
+                        {roleView === "PM"
+                          ? `${four.targetMandays} ngày (Giao PM)`
+                          : `${four.limitMandays} ngày (Trần)`}
+                      </strong>
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <div className="space-y-3 py-2 text-xs">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-xs text-slate-700">
+                          Số ngày công tiêu thêm (+ngày) *
+                        </Label>
+                        <Input
+                          type="number"
+                          step="0.5"
+                          min="0.25"
+                          autoFocus
+                          value={quickLogDeltaMd}
+                          onChange={(e) => setQuickLogDeltaMd(e.target.value)}
+                          className="h-9 text-sm font-semibold mt-1 tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <Label className="text-xs text-slate-700">
+                          Ngày ghi nhận
+                        </Label>
+                        <Input
+                          type="date"
+                          value={quickLogDate}
+                          onChange={(e) => setQuickLogDate(e.target.value)}
+                          className="h-9 text-sm mt-1"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <Label className="text-xs text-slate-700">
+                        Ghi chú tiến độ / Vướng mắc
+                      </Label>
+                      <Input
+                        value={quickLogNote}
+                        onChange={(e) => setQuickLogNote(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleSubmitQuickLog()
+                        }}
+                        placeholder="VD: Hoàn thiện API thanh toán & kiểm thử UAT..."
+                        className="h-9 text-sm mt-1"
+                      />
+                    </div>
+                  </div>
+
+                  <DialogFooter>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setQuickLogScopeId(null)}
+                    >
+                      Hủy
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={logMandaysMutation.isPending}
+                      onClick={() => void handleSubmitQuickLog()}
+                      className="bg-[#0f234a] hover:bg-[#163468] text-white"
+                    >
+                      {logMandaysMutation.isPending
+                        ? "Đang lưu..."
+                        : `Xác nhận +${quickLogDeltaMd || 0} ngày`}
+                    </Button>
+                  </DialogFooter>
+                </>
+              )
+            })()}
+        </DialogContent>
+      </Dialog>
+
       {/* DIALOG: SỬA % THUẾ VAT CỦA TỪNG HỢP ĐỒNG (AM / KẾ TOÁN / BOD / ADMIN) */}
       <Dialog open={vatModalOpen} onOpenChange={setVatModalOpen}>
         <DialogContent className="sm:max-w-md">
@@ -2823,9 +4630,9 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             const previewCreditY = Math.max(
               0,
               previewBaseTotal -
-                (contract.fixedCostAllocation +
-                  contract.salesCommissionAmount +
-                  previewRisk)
+              (contract.fixedCostAllocation +
+                contract.salesCommissionAmount +
+                previewRisk)
             )
             const totalLimitMd = metrics.totalMaxMandays
             const previewMdRate =
@@ -2940,7 +4747,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                         }
                         toast.error(
                           axiosErr?.response?.data?.errors?.[0]?.message ||
-                            "Không thể cập nhật thuế suất VAT"
+                          "Không thể cập nhật thuế suất VAT"
                         )
                       }
                     }}

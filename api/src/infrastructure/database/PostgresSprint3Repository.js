@@ -420,8 +420,152 @@ class PostgresSprint3Repository {
   }
 
   // ===========================================================================
-  // 2. INSTALLMENTS (HÀNG ĐỢI KẾ TOÁN, VAT ISSUED, PAID + MỞ KHÓA THƯỞNG 50%)
+  // 2. INSTALLMENTS (THÊM ĐỢT THU 1-1 / N-1, HÀNG ĐỢI VAT & XÁC NHẬN PAID)
   // ===========================================================================
+  async createInstallmentTransaction(contractId, payload, actorId = null) {
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const cRes = await client.query(
+        `SELECT * FROM contracts WHERE contract_id = $1 AND deleted_at IS NULL FOR UPDATE`,
+        [contractId]
+      );
+      if (cRes.rows.length === 0) {
+        throw new ApiError(HttpStatus.NOT_FOUND, 'Không tìm thấy hợp đồng', 'contractId');
+      }
+      const contract = cRes.rows[0];
+      if (contract.phase === 'CLOSED') {
+        throw new ApiError(
+          HttpStatus.BAD_REQUEST,
+          'Dự án đã Đóng sổ (CLOSED), không thể thêm đợt thanh toán mới',
+          'phase'
+        );
+      }
+
+      const amountTotal = Math.round(Number(payload.amount_total || 0));
+      if (amountTotal <= 0) {
+        throw new ApiError(
+          HttpStatus.BAD_REQUEST,
+          'Số tiền đợt thanh toán phải lớn hơn 0 VNĐ',
+          'amount_total'
+        );
+      }
+
+      const maxSortRes = await client.query(
+        `SELECT COALESCE(MAX(sort_order), 0)::int + 1 AS next_order FROM payment_installments WHERE contract_id = $1 AND deleted_at IS NULL`,
+        [contractId]
+      );
+      const nextOrder = maxSortRes.rows[0]?.next_order || 1;
+      const code = `DOT-${nextOrder}`;
+
+      const vatRate = Math.min(100, Math.max(0, Number(contract.vat_rate_percent || 0)));
+      let nonVatBase = 0;
+      let vatTaxableBase = 0;
+      let vatTaxAmount = 0;
+      let vatRateHint = 'NON_VAT';
+
+      if (vatRate > 0) {
+        vatTaxableBase = Math.round(amountTotal / (1 + vatRate / 100));
+        vatTaxAmount = Math.max(0, amountTotal - vatTaxableBase);
+        vatRateHint = vatRate === 8 ? 'VAT_8' : 'VAT_10';
+      } else {
+        nonVatBase = amountTotal;
+      }
+
+      const triggerType =
+        payload.trigger_type ||
+        (Array.isArray(payload.linked_milestone_ids) && payload.linked_milestone_ids.length > 0
+          ? 'MILESTONE'
+          : 'MILESTONE');
+
+      const instRes = await client.query(
+        `
+          INSERT INTO payment_installments (
+            contract_id, code, label, trigger_type, sort_order,
+            percentage, non_vat_base_amount, vat_taxable_base_amount, vat_tax_amount, amount_total,
+            vat_rate_hint, due_date, payment_status, vat_invoice_status
+          )
+          VALUES (
+            $1, $2, $3, $4, $5,
+            $6, $7, $8, $9, $10,
+            $11, $12, 'PENDING', $13
+          )
+          RETURNING *
+        `,
+        [
+          contractId,
+          code,
+          payload.label,
+          triggerType,
+          nextOrder,
+          Math.max(0, Math.min(100, Number(payload.percentage || 0))),
+          nonVatBase,
+          vatTaxableBase,
+          vatTaxAmount,
+          amountTotal,
+          vatRateHint,
+          payload.due_date || null,
+          vatTaxableBase > 0 ? 'NOT_YET' : 'NOT_REQUIRED',
+        ]
+      );
+
+      const createdInstallment = instRes.rows[0];
+      const linkedIds = Array.isArray(payload.linked_milestone_ids)
+        ? Array.from(new Set(payload.linked_milestone_ids.filter(Boolean)))
+        : [];
+
+      const validLinkedIds = [];
+      if (linkedIds.length > 0) {
+        const scopesRes = await client.query(
+          `SELECT scope_item_id FROM scope_items WHERE contract_id = $1 AND scope_item_id = ANY($2::uuid[]) AND deleted_at IS NULL`,
+          [contractId, linkedIds]
+        );
+        for (const row of scopesRes.rows) {
+          await client.query(
+            `INSERT INTO installment_milestone_links (installment_id, scope_item_id) VALUES ($1, $2)`,
+            [createdInstallment.installment_id, row.scope_item_id]
+          );
+          validLinkedIds.push(row.scope_item_id);
+        }
+      }
+
+      if (actorId) {
+        await client.query(
+          `INSERT INTO audit_logs (entity_name, entity_id, action, new_values, changed_by)
+           VALUES ('payment_installments', $1, 'CREATE_INSTALLMENT', $2::jsonb, $3)`,
+          [
+            createdInstallment.installment_id,
+            JSON.stringify({
+              contract_id: contractId,
+              code,
+              label: payload.label,
+              amount_total: amountTotal,
+              linked_milestone_ids: validLinkedIds,
+            }),
+            actorId,
+          ]
+        );
+      }
+
+      await client.query('COMMIT');
+      return {
+        ...createdInstallment,
+        percentage: Number(createdInstallment.percentage || 0),
+        non_vat_base_amount: Number(createdInstallment.non_vat_base_amount || 0),
+        vat_taxable_base_amount: Number(createdInstallment.vat_taxable_base_amount || 0),
+        vat_tax_amount: Number(createdInstallment.vat_tax_amount || 0),
+        amount_total: Number(createdInstallment.amount_total || 0),
+        linked_milestone_ids: validLinkedIds,
+      };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async listInstallmentQueue({ page = 1, limit = 20, statusFilter = '' } = {}) {
     const safePage = Math.max(1, Number(page) || 1);
     const safeLimit = Math.min(100, Math.max(1, Number(limit) || 20));

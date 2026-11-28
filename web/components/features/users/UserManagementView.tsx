@@ -457,7 +457,17 @@ export function UserManagementView() {
         </Card>
 
         {/* Bảng danh sách */}
-        <Card>
+        <Card className="overflow-hidden">
+          <CardHeader className="py-3.5 px-6 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white">
+            <div className="flex items-center justify-between gap-2">
+              <CardTitle className="text-base font-bold text-white tracking-tight">
+                Danh Sách Tài Khoản Hệ Thống
+              </CardTitle>
+              <span className="rounded-full bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums">
+                {pagination?.total ?? items.length} tài khoản
+              </span>
+            </div>
+          </CardHeader>
           <CardContent className="p-0">
             <Table>
               <TableHeader>
@@ -594,9 +604,9 @@ export function UserManagementView() {
 
         {/* Bảng chú thích 5 vai trò chuẩn */}
         {roleDefinitions.length > 0 && (
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-sm font-semibold text-slate-800">
+          <Card className="overflow-hidden">
+            <CardHeader className="py-3 px-5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white">
+              <CardTitle className="text-sm font-semibold text-white">
                 Tham chiếu 5 vai trò chuẩn (RBAC)
               </CardTitle>
             </CardHeader>

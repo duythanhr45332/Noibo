@@ -47,6 +47,7 @@ import {
   calculateContractMetrics,
   ContractProject,
 } from "@/lib/mock/am-types"
+import { formatDateVi } from "@/lib/utils/format-date"
 import { cn } from "@/lib/utils"
 
 type InboxCategory = "ALL" | "CHECKIN" | "PAYMENT" | "ALERT_KICKOFF"
@@ -130,7 +131,7 @@ export function AmTaskDashboardView() {
           badgeClass: "bg-amber-50 text-amber-800 border-amber-300",
           contract: c,
           title: `Check tiến độ & trừ lùi Mandays (${runningMs ? `${runningMs.code}: ${runningMs.title}` : "Mốc đang chạy"})`,
-          subtitle: `Chu kỳ ${c.checkCycleDays || 5} ngày/lần • Lần cuối: ${m.latestCheckDateStr} • PIC: ${runningMs?.ownerPic || c.pmOwner}`,
+          subtitle: `Chu kỳ ${c.checkCycleDays || 5} ngày/lần • Lần cuối: ${formatDateVi(m.latestCheckDateStr)} • PIC: ${runningMs?.ownerPic || c.pmOwner}`,
           primaryActionType: "QUICK_LOG",
         })
       }
@@ -443,6 +444,19 @@ export function AmTaskDashboardView() {
 
       {/* DANH SÁCH 1 BẢNG INBOX DUY NHẤT, SẠCH VÀ DỄ QUÉT MẮT */}
       <Card className="shadow-none border bg-card overflow-hidden">
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold text-white tracking-tight">
+              Danh Sách Đầu Việc Cần Xử Lý
+            </h2>
+            <span className="rounded-full bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums">
+              {filteredItems.length} đầu việc
+            </span>
+          </div>
+          <span className="text-xs text-blue-100/90 hidden sm:inline">
+            Sắp xếp theo mức độ ưu tiên &amp; hạn xử lý
+          </span>
+        </div>
         {filteredItems.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <div className="mx-auto size-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">

@@ -111,7 +111,9 @@ const updateContractSchema = z.object({
   risk_reserve_percent: z.coerce.number().min(0).max(100).optional(),
   standard_manday_rate: z.coerce.number().min(100000).optional(),
   vat_rate_percent: z.coerce.number().min(0).max(100).optional(),
+  am_advance_amount: z.coerce.number().min(0).optional(),
   kickoff_checklist: z.record(z.string(), z.any()).optional(),
+  handover: z.record(z.string(), z.any()).optional(),
   am_custom_tags: z.array(z.string()).optional(),
 });
 

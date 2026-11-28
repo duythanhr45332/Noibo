@@ -308,6 +308,14 @@ router.post(
   sprint3Controller.createChangeRequest
 );
 
+router.post(
+  '/:id/installments',
+  authMiddleware,
+  authorizeRoles(ROLES.ADMIN, ROLES.BOD, ROLES.ACCOUNTANT, ROLES.AM),
+  validateUuidParam('id'),
+  sprint3Controller.createInstallment
+);
+
 /**
  * @swagger
  * /api/v1/contracts/{id}/close:

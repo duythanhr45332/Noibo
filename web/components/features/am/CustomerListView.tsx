@@ -344,12 +344,12 @@ export function CustomerListView({
         apiDetail.total_contract_value !== undefined && apiDetail.total_contract_value !== null
           ? Number(apiDetail.total_contract_value)
           : detailContracts.reduce(
-              (acc, ct) =>
-                acc +
-                Number(ct.base_contract_value || 0) +
-                Number(ct.approved_upsell_value || 0),
-              0
-            )
+            (acc, ct) =>
+              acc +
+              Number(ct.base_contract_value || 0) +
+              Number(ct.approved_upsell_value || 0),
+            0
+          )
 
       return (
         <div className="space-y-5">
@@ -502,7 +502,7 @@ export function CustomerListView({
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 text-base font-semibold text-slate-900">
+            <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-base font-semibold text-white">
               Danh Sách Hợp Đồng Đã Ký ({detailContracts.length} Hợp đồng)
             </div>
             <div className="overflow-x-auto">
@@ -552,7 +552,7 @@ export function CustomerListView({
                           <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
                             {formatMoney(
                               Number(ct.base_contract_value || 0) +
-                                Number(ct.approved_upsell_value || 0)
+                              Number(ct.approved_upsell_value || 0)
                             )}
                           </td>
                         )}
@@ -643,6 +643,19 @@ export function CustomerListView({
       </div>
 
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-semibold text-white">
+              Danh Sách Khách Hàng Doanh Nghiệp
+            </h2>
+            <span className="rounded-md bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums">
+              {apiPagination?.total ?? apiCustomers.length} khách hàng
+            </span>
+          </div>
+          <span className="text-xs text-blue-100/90 hidden sm:inline">
+            Bấm vào từng khách hàng để xem đầu mối &amp; hợp đồng đã ký
+          </span>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -676,131 +689,131 @@ export function CustomerListView({
                 </tr>
               ) : (
                 apiCustomers.map((cust) => {
-                    const custId = cust.customer_id || ""
-                    const contractCount = Number(cust.contract_count || 0)
+                  const custId = cust.customer_id || ""
+                  const contractCount = Number(cust.contract_count || 0)
 
-                    return (
-                      <tr
-                        key={custId}
-                        onClick={() => custId && openCustomerDetail(custId)}
-                        className="hover:bg-slate-50/90 cursor-pointer transition-colors group whitespace-nowrap"
-                      >
-                        <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
-                          {cust.code}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <div className="font-semibold text-slate-900 group-hover:underline">
-                            {cust.name}
-                          </div>
-                          {cust.industry && (
-                            <div className="text-xs text-slate-500 mt-0.5">{cust.industry}</div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3 font-mono text-xs text-slate-600">
-                          {cust.tax_code || "—"}
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <div className="flex items-center gap-2">
-                            <PersonAvatar name={cust.tech_contact?.name || "KT"} />
-                            <span className="font-medium text-slate-900">
-                              {cust.tech_contact?.name || "—"}
-                            </span>
-                            {cust.tech_contact?.phone && (
-                              <span className="text-xs text-slate-500">
-                                ({cust.tech_contact.phone})
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-3">
-                          <span className="text-slate-800">
-                            {cust.accounting_contact?.name || "—"}
-                          </span>{" "}
-                          {cust.accounting_contact?.email && (
-                            <span className="text-xs text-slate-500">
-                              • {cust.accounting_contact.email}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-3 text-center">
-                          <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-                            {contractCount} dự án
-                          </span>
-                        </td>
-                        {!isPmRole && (
-                          <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
-                            {formatMoney(Number(cust.total_contract_value || 0))}
-                          </td>
+                  return (
+                    <tr
+                      key={custId}
+                      onClick={() => custId && openCustomerDetail(custId)}
+                      className="hover:bg-slate-50/90 cursor-pointer transition-colors group whitespace-nowrap"
+                    >
+                      <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
+                        {cust.code}
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <div className="font-semibold text-slate-900 group-hover:underline">
+                          {cust.name}
+                        </div>
+                        {cust.industry && (
+                          <div className="text-xs text-slate-500 mt-0.5">{cust.industry}</div>
                         )}
-                        <td
-                          className="py-3.5 pl-3 pr-5 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="inline-flex items-center justify-end gap-1">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              title="Xem chi tiết khách hàng"
-                              className="h-8 px-2 text-xs text-slate-700 hover:text-slate-900"
-                              onClick={() => custId && openCustomerDetail(custId)}
-                            >
-                              <IconEye className="size-3.5 mr-1" />
-                              Xem
-                            </Button>
-                            {canManageCustomer && (
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  title="Chỉnh sửa thông tin khách hàng"
-                                  className="h-8 px-2 text-xs text-slate-700 hover:text-slate-900"
-                                  onClick={() =>
-                                    openEditModal({
-                                      id: custId,
-                                      code: cust.code || "",
-                                      name: cust.name || "",
-                                      taxCode: cust.tax_code || "",
-                                      industry: cust.industry || "",
-                                      address: cust.address || "",
-                                      note: cust.note || "",
-                                      techName: cust.tech_contact?.name || "",
-                                      techTitle: cust.tech_contact?.title || "",
-                                      techPhone: cust.tech_contact?.phone || "",
-                                      techEmail: cust.tech_contact?.email || "",
-                                      accName: cust.accounting_contact?.name || "",
-                                      accTitle: cust.accounting_contact?.title || "",
-                                      accPhone: cust.accounting_contact?.phone || "",
-                                      accEmail: cust.accounting_contact?.email || "",
-                                    })
-                                  }
-                                >
-                                  <IconEdit className="size-3.5 mr-1" />
-                                  Sửa
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  title="Xóa khách hàng"
-                                  className="h-8 px-2 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                                  onClick={() =>
-                                    setDeletingCustomer({
-                                      id: custId,
-                                      code: cust.code || "—",
-                                      name: cust.name || "Khách hàng",
-                                      taxCode: cust.tax_code || "—",
-                                      contractCount,
-                                    })
-                                  }
-                                >
-                                  <IconTrash className="size-3.5" />
-                                </Button>
-                              </>
-                            )}
-                          </div>
+                      </td>
+                      <td className="py-3.5 px-3 font-mono text-xs text-slate-600">
+                        {cust.tax_code || "—"}
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center gap-2">
+                          <PersonAvatar name={cust.tech_contact?.name || "KT"} />
+                          <span className="font-medium text-slate-900">
+                            {cust.tech_contact?.name || "—"}
+                          </span>
+                          {cust.tech_contact?.phone && (
+                            <span className="text-xs text-slate-500">
+                              ({cust.tech_contact.phone})
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-3">
+                        <span className="text-slate-800">
+                          {cust.accounting_contact?.name || "—"}
+                        </span>{" "}
+                        {cust.accounting_contact?.email && (
+                          <span className="text-xs text-slate-500">
+                            • {cust.accounting_contact.email}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-3 text-center">
+                        <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                          {contractCount} dự án
+                        </span>
+                      </td>
+                      {!isPmRole && (
+                        <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
+                          {formatMoney(Number(cust.total_contract_value || 0))}
                         </td>
-                      </tr>
-                    )
-                  })
+                      )}
+                      <td
+                        className="py-3.5 pl-3 pr-5 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            title="Xem chi tiết khách hàng"
+                            className="h-8 px-2 text-xs text-slate-700 hover:text-slate-900"
+                            onClick={() => custId && openCustomerDetail(custId)}
+                          >
+                            <IconEye className="size-3.5 mr-1" />
+                            Xem
+                          </Button>
+                          {canManageCustomer && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Chỉnh sửa thông tin khách hàng"
+                                className="h-8 px-2 text-xs text-slate-700 hover:text-slate-900"
+                                onClick={() =>
+                                  openEditModal({
+                                    id: custId,
+                                    code: cust.code || "",
+                                    name: cust.name || "",
+                                    taxCode: cust.tax_code || "",
+                                    industry: cust.industry || "",
+                                    address: cust.address || "",
+                                    note: cust.note || "",
+                                    techName: cust.tech_contact?.name || "",
+                                    techTitle: cust.tech_contact?.title || "",
+                                    techPhone: cust.tech_contact?.phone || "",
+                                    techEmail: cust.tech_contact?.email || "",
+                                    accName: cust.accounting_contact?.name || "",
+                                    accTitle: cust.accounting_contact?.title || "",
+                                    accPhone: cust.accounting_contact?.phone || "",
+                                    accEmail: cust.accounting_contact?.email || "",
+                                  })
+                                }
+                              >
+                                <IconEdit className="size-3.5 mr-1" />
+                                Sửa
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                title="Xóa khách hàng"
+                                className="h-8 px-2 text-xs text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                                onClick={() =>
+                                  setDeletingCustomer({
+                                    id: custId,
+                                    code: cust.code || "—",
+                                    name: cust.name || "Khách hàng",
+                                    taxCode: cust.tax_code || "—",
+                                    contractCount,
+                                  })
+                                }
+                              >
+                                <IconTrash className="size-3.5" />
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
               )}
             </tbody>
           </table>

@@ -9,10 +9,31 @@ import {
   IconFolder,
   IconPlus,
 } from "@tabler/icons-react"
+import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { useAuth } from "@/components/providers/auth-provider"
 import { useWorkspaceUi } from "@/components/providers/workspace-ui-provider"
+import { useGetApiV1UsersOptions } from "@/lib/api/generated/users/users"
+import { usePostApiV1ScopeItemsIdLogs } from "@/lib/api/generated/scope-items/scope-items"
+import {
+  AM_TASKS_QUERY_KEY,
+  useDeleteApiV1AmTasksId,
+  useGetApiV1AmTasks,
+  usePatchApiV1AmTasksId,
+  usePostApiV1AmTasks,
+} from "@/lib/api/am-tasks"
+import { isUuidString } from "@/lib/api/contract-mapper"
 import {
   useWorkspaceContracts,
   useWorkspaceRole,
@@ -22,6 +43,7 @@ import {
   ContractProject,
   getMilestoneFourMetrics,
 } from "@/lib/mock/am-types"
+import { formatDateVi } from "@/lib/utils/format-date"
 import { cn } from "@/lib/utils"
 
 /**
@@ -140,14 +162,122 @@ export function PersonAvatar({ name }: { name: string }) {
   )
 }
 
-const REAL_MANUAL_TASKS_KEY = "erp_am_real_manual_tasks_v1"
-
 export function ProductiveHomeDashboard() {
-  const { user } = useAuth()
+  const queryClient = useQueryClient()
+  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth()
+  const canQueryRealApi = isAuthenticated && !isAuthLoading
   const { contracts, isLoading: isContractsLoading } =
     useWorkspaceContracts({ includeDetails: true })
   const { isPmRole } = useWorkspaceRole()
   const roleView = isPmRole ? "PM" : "AM"
+
+  const usersOptionsQuery = useGetApiV1UsersOptions(undefined, {
+    query: { enabled: canQueryRealApi },
+  })
+  const logMandaysMutation = usePostApiV1ScopeItemsIdLogs()
+
+  const realAssigneeOptions = React.useMemo(() => {
+    const raw = usersOptionsQuery.data?.data || []
+    const list: Array<{ name: string; label: string }> = []
+    const seen = new Set<string>()
+    raw.forEach((u) => {
+      const name = String(u.full_name || "").trim()
+      if (name && !seen.has(name)) {
+        seen.add(name)
+        list.push({
+          name,
+          label: `${name}${u.role ? ` (${u.role})` : ""}`,
+        })
+      }
+    })
+    if (user?.full_name && !seen.has(user.full_name)) {
+      list.unshift({
+        name: user.full_name,
+        label: `${user.full_name} (${user.role})`,
+      })
+    }
+    return list
+  }, [usersOptionsQuery.data, user])
+
+  // Modal 1-click Log Manday trực tiếp tại Trang chủ
+  const [quickLogTarget, setQuickLogTarget] = React.useState<{
+    contractId: string
+    contractCode: string
+    projectName: string
+    scopeId: string
+    scopeCode: string
+    scopeTitle: string
+    realMd: number
+    targetMd: number
+    limitMd: number
+  } | null>(null)
+  const [quickLogDeltaMd, setQuickLogDeltaMd] = React.useState("1")
+  const [quickLogDate, setQuickLogDate] = React.useState(
+    new Date().toISOString().slice(0, 10)
+  )
+  const [quickLogNote, setQuickLogNote] = React.useState("")
+
+  const handleOpenHomeQuickLog = React.useCallback(
+    (contract: ContractProject, scopeId: string) => {
+      const scope = contract.scopeItems.find((s) => s.id === scopeId)
+      if (!scope) return
+      const fm = getMilestoneFourMetrics(scope, contract)
+      setQuickLogTarget({
+        contractId: contract.id,
+        contractCode: contract.contractCode,
+        projectName: contract.projectName,
+        scopeId: scope.id,
+        scopeCode: scope.code,
+        scopeTitle: scope.title,
+        realMd: fm.realMandays,
+        targetMd: fm.targetMandays,
+        limitMd: fm.limitMandays,
+      })
+      setQuickLogDeltaMd("1")
+      setQuickLogDate(new Date().toISOString().slice(0, 10))
+      setQuickLogNote("")
+    },
+    []
+  )
+
+  const handleSubmitHomeQuickLog = async () => {
+    if (!quickLogTarget) return
+    const delta = Number(quickLogDeltaMd)
+    if (isNaN(delta) || delta <= 0) {
+      toast.error("Vui lòng nhập số ngày công tiêu hao > 0")
+      return
+    }
+    const noteText =
+      quickLogNote.trim() ||
+      `Check-in nhanh từ Trang chủ (${quickLogTarget.scopeCode}): +${delta} MD`
+    try {
+      await logMandaysMutation.mutateAsync({
+        id: quickLogTarget.scopeId,
+        data: {
+          delta_mandays: delta,
+          check_date: quickLogDate,
+          note: noteText,
+        },
+      })
+      queryClient.invalidateQueries({ queryKey: ["/api/v1/contracts"] })
+      queryClient.invalidateQueries({
+        queryKey: [`/api/v1/contracts/${quickLogTarget.contractId}`],
+      })
+      toast.success(
+        `Đã ghi nhận +${delta} ngày công cho ${quickLogTarget.scopeCode} (${quickLogTarget.contractCode})!`
+      )
+      setQuickLogTarget(null)
+      setQuickLogNote("")
+    } catch (err) {
+      const axiosErr = err as {
+        response?: { data?: { errors?: Array<{ message?: string }> } }
+      }
+      toast.error(
+        axiosErr?.response?.data?.errors?.[0]?.message ||
+          "Không thể ghi nhận ngày công"
+      )
+    }
+  }
 
   const {
     formatMoney,
@@ -186,40 +316,23 @@ export function ProductiveHomeDashboard() {
     })
   }, [contracts])
 
-  // Danh sách việc nhắc riêng do AM tự thêm (lưu cá nhân trên trình duyệt)
-  const [manualTasks, setManualTasks] = React.useState<
-    Array<{
-      id: string
-      contractId: string // "GENERAL" hoặc id dự án
-      label: string
-      assignee: string
-      done: boolean
-    }>
-  >([])
+  // Danh sách việc nhắc riêng của AM lưu trực tiếp trong PostgreSQL (/api/v1/am-tasks)
+  const amTasksQuery = useGetApiV1AmTasks({ enabled: canQueryRealApi })
+  const createAmTaskMutation = usePostApiV1AmTasks()
+  const updateAmTaskMutation = usePatchApiV1AmTasksId()
+  const deleteAmTaskMutation = useDeleteApiV1AmTasksId()
 
-  React.useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(REAL_MANUAL_TASKS_KEY)
-      if (raw) {
-        const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) {
-          setManualTasks(parsed)
-          return
-        }
-      }
-    } catch {
-      // Ignore storage error
-    }
-    setManualTasks([])
-  }, [])
-
-  React.useEffect(() => {
-    try {
-      window.localStorage.setItem(REAL_MANUAL_TASKS_KEY, JSON.stringify(manualTasks))
-    } catch {
-      // Ignore storage error
-    }
-  }, [manualTasks])
+  const manualTasks = React.useMemo(
+    () =>
+      (amTasksQuery.data?.data || []).map((t) => ({
+        id: t.task_id,
+        contractId: t.contract_id || "GENERAL",
+        label: t.label,
+        assignee: t.assignee_name || "AM",
+        done: Boolean(t.is_done),
+      })),
+    [amTasksQuery.data]
+  )
 
   const [isAddingTask, setIsAddingTask] = React.useState(false)
   const [newTaskContractId, setNewTaskContractId] = React.useState<string>(
@@ -231,6 +344,12 @@ export function ProductiveHomeDashboard() {
   )
 
   React.useEffect(() => {
+    if (realAssigneeOptions.length > 0 && !realAssigneeOptions.some((o) => o.name === newTaskAssignee)) {
+      setNewTaskAssignee(user?.full_name || realAssigneeOptions[0].name)
+    }
+  }, [realAssigneeOptions, newTaskAssignee, user])
+
+  React.useEffect(() => {
     setNewTaskContractId((prev) => {
       if (prev === "GENERAL") return prev
       if (contracts.some((c) => c.id === prev)) return prev
@@ -238,35 +357,56 @@ export function ProductiveHomeDashboard() {
     })
   }, [contracts])
 
-  const handleAddManualTask = () => {
+  const handleAddManualTask = async () => {
     if (!newTaskLabel.trim()) {
       toast.error("Vui lòng nhập nội dung công việc cần nhắc")
       return
     }
-    setManualTasks((prev) => [
-      {
-        id: `manual-${Date.now()}`,
-        contractId: newTaskContractId,
+    if (!canQueryRealApi) {
+      toast.error("Vui lòng đăng nhập để lưu việc nhắc vào hệ thống")
+      return
+    }
+    try {
+      await createAmTaskMutation.mutateAsync({
+        contract_id:
+          newTaskContractId !== "GENERAL" && isUuidString(newTaskContractId)
+            ? newTaskContractId
+            : null,
         label: newTaskLabel.trim(),
-        assignee: newTaskAssignee,
-        done: false,
-      },
-      ...prev,
-    ])
-    setNewTaskLabel("")
-    setIsAddingTask(false)
-    toast.success("Đã thêm việc nhắc riêng vào danh sách!")
+        assignee_name: newTaskAssignee || user?.full_name || "AM",
+      })
+      queryClient.invalidateQueries({ queryKey: AM_TASKS_QUERY_KEY })
+      setNewTaskLabel("")
+      setIsAddingTask(false)
+      toast.success("Đã lưu việc nhắc riêng vào cơ sở dữ liệu!")
+    } catch {
+      toast.error("Không thể lưu việc nhắc riêng lên máy chủ")
+    }
   }
 
-  const toggleManualTaskDone = (taskId: string) => {
-    setManualTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, done: !t.done } : t))
-    )
+  const toggleManualTaskDone = async (taskId: string) => {
+    const current = manualTasks.find((t) => t.id === taskId)
+    if (!current || !canQueryRealApi) return
+    try {
+      await updateAmTaskMutation.mutateAsync({
+        id: taskId,
+        data: { is_done: !current.done },
+      })
+      queryClient.invalidateQueries({ queryKey: AM_TASKS_QUERY_KEY })
+    } catch {
+      toast.error("Không thể cập nhật trạng thái việc nhắc")
+    }
   }
 
-  const removeManualTask = (taskId: string) => {
-    setManualTasks((prev) => prev.filter((t) => t.id !== taskId))
-    toast.success("Đã xóa việc nhắc riêng")
+  const removeManualTask = async (taskId: string) => {
+    if (!canQueryRealApi) return
+    try {
+      await deleteAmTaskMutation.mutateAsync({ id: taskId })
+      queryClient.invalidateQueries({ queryKey: AM_TASKS_QUERY_KEY })
+      toast.success("Đã xóa việc nhắc riêng khỏi cơ sở dữ liệu")
+    } catch {
+      toast.error("Không thể xóa việc nhắc riêng")
+    }
   }
 
   const toggleExpand = (contractId: string) => {
@@ -283,7 +423,7 @@ export function ProductiveHomeDashboard() {
     let totalTargetMd = 0
     let totalEstMd = 0
     let totalRealMd = 0
-    let totalBonus50Vnd = 0
+    let totalBonus50Md = 0
     let totalFreeSupportRealMd = 0
     let totalFreeSupportCount = 0
     let bleedingContractCount = 0
@@ -297,7 +437,12 @@ export function ProductiveHomeDashboard() {
       totalTargetMd += m.effectiveTargetMandays
       totalEstMd += m.effectiveEstimateMandays
       totalRealMd += m.effectiveRealMandays
-      totalBonus50Vnd += m.kpiBonusAmountVnd
+      c.scopeItems.forEach((ms) => {
+        const fm = getMilestoneFourMetrics(ms, c)
+        if (fm.bonusSplit50Md > 0) {
+          totalBonus50Md += fm.bonusSplit50Md
+        }
+      })
       totalFreeSupportRealMd += m.totalFreeSupportRealMd
       totalFreeSupportCount += m.totalFreeSupportCount
 
@@ -324,7 +469,7 @@ export function ProductiveHomeDashboard() {
       totalRealMd,
       remainingMd,
       burnPct,
-      totalBonus50Vnd,
+      totalBonus50Md: Number(totalBonus50Md.toFixed(1)),
       totalFreeSupportRealMd,
       totalFreeSupportCount,
       bleedingContractCount,
@@ -348,7 +493,7 @@ export function ProductiveHomeDashboard() {
     )
     const lines = freeCrs.map(
       (cr, idx) =>
-        `${idx + 1}. ${cr.title} (${cr.requestedDate}): ${cr.devMandays ?? cr.pmEstimatedMandays} MD hỗ trợ 0đ (1:1 • Tách cột riêng)`
+        `${idx + 1}. ${cr.title} (${formatDateVi(cr.requestedDate)}): ${cr.devMandays ?? cr.pmEstimatedMandays} MD hỗ trợ 0đ (1:1 • Tách cột riêng)`
     )
     const body = `Kính gửi Quý khách hàng ${contract.customerName},\nDự án: ${contract.projectName} (${contract.contractCode})\n\nTrong quá trình triển khai vừa qua, bên em đã ưu tiên hỗ trợ miễn phí (0 đồng) cho Quý khách ${freeCrs.length} hạng mục phát sinh ngoài phạm vi hợp đồng (tổng cộng ${totalRealDays} ngày công thực tế):\n${lines.join("\n")}\n\nRất mong Anh/Chị hỗ trợ bên em hoàn tất nghiệm thu / thanh toán đợt tiếp theo và ký phụ lục cho các tính năng mở rộng lớn. Trân trọng cảm ơn Anh/Chị!`
     navigator.clipboard?.writeText(body)
@@ -476,8 +621,8 @@ export function ProductiveHomeDashboard() {
                 </div>
                 <div className="text-2xl font-bold tabular-nums text-emerald-700 mt-1 tracking-tight">
                   {roleView === "PM"
-                    ? `+${grandTotals.remainingMd} MD dư`
-                    : `+${formatCompactMoney(grandTotals.totalBonus50Vnd)}`}
+                    ? `+${grandTotals.remainingMd} ngày dư`
+                    : `+${grandTotals.totalBonus50Md} ngày`}
                 </div>
               </div>
               <span className="rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-xs font-semibold tabular-nums">
@@ -506,20 +651,20 @@ export function ProductiveHomeDashboard() {
         {/* HÀNG TRÊN: 2 KHỐI RỘNG RÃI (8 CỘT VIỆC CẦN XỬ LÝ CỦA AM | 4 CỘT GHI CHÚ & BẰNG CHỨNG 0Đ) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* KHỐI 1 (8 CỘT): VIỆC CẦN XỬ LÝ HÔM NAY (TỰ ĐỘNG QUÉT + AM TỰ THÊM) */}
-          <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white p-6 flex flex-col">
-            <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white p-6 flex flex-col overflow-hidden">
+            <div className="-mx-6 -mt-6 mb-4 px-6 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
+                <h2 className="text-base font-semibold text-white">
                   Việc cần xử lý của AM
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Tự động quét từ dự án & việc nhắc riêng của AM
+                <p className="text-xs text-blue-100/90 mt-0.5">
+                  Tự động quét từ dự án &amp; việc nhắc riêng của AM
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddingTask((prev) => !prev)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-800 transition-colors shrink-0"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/80 bg-white hover:bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-[#0f234a] transition-colors shrink-0 shadow-2xs"
               >
                 <IconPlus className="size-3.5" />
                 <span>Thêm việc nhắc riêng</span>
@@ -556,10 +701,17 @@ export function ProductiveHomeDashboard() {
                       onChange={(e) => setNewTaskAssignee(e.target.value)}
                       className="w-full h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:outline-none"
                     >
-                      <option value="Thảo (AM)">Thảo (AM)</option>
-                      <option value="Chị Giang (PM Tổng)">Chị Giang (PM Tổng)</option>
-                      <option value="Minh Quân (Tech PM)">Minh Quân (Tech PM)</option>
-                      <option value="Hoàng Nam (Tech PM)">Hoàng Nam (Tech PM)</option>
+                      {realAssigneeOptions.length === 0 ? (
+                        <option value={user?.full_name || "AM"}>
+                          {user?.full_name || "AM"}
+                        </option>
+                      ) : (
+                        realAssigneeOptions.map((opt) => (
+                          <option key={opt.name} value={opt.name}>
+                            {opt.label}
+                          </option>
+                        ))
+                      )}
                     </select>
                   </div>
                 </div>
@@ -608,9 +760,9 @@ export function ProductiveHomeDashboard() {
                   {/* Nhóm việc chung của AM (nếu có) */}
                   {manualTasks.some((mt) => mt.contractId === "GENERAL") && (
                     <React.Fragment>
-                      <tr className="bg-slate-50/70">
-                        <td colSpan={3} className="py-2 px-2.5">
-                          <span className="font-semibold text-xs text-slate-700">
+                      <tr className="bg-slate-100/85 border-y border-slate-200/80">
+                        <td colSpan={3} className="py-2 px-3">
+                          <span className="font-semibold text-xs text-slate-800">
                             📌 Việc nhắc chung của AM
                           </span>
                         </td>
@@ -698,16 +850,19 @@ export function ProductiveHomeDashboard() {
                       tasks.push({
                         id: `${contract.id}-log`,
                         label: `Cập nhật ngày công định kỳ ${runningMs.code} (Quá ${m.daysSinceLastCheck} ngày)`,
-                        statusLabel: "Đang chờ",
-                        statusClass: "bg-slate-100 text-slate-700",
+                        statusLabel: "+ Log MD",
+                        statusClass:
+                          "bg-[#0f234a] text-white hover:bg-[#163468] font-semibold",
                         assignee: runningMs.ownerPic || contract.pmOwner,
-                        onClick: () => openContractDetail(contract.id),
+                        onClick: () =>
+                          handleOpenHomeQuickLog(contract, runningMs.id),
                       })
                     }
 
                     if (
-                      m.readyToBillInstallments.length > 0 ||
-                      m.overdueAmount > 0
+                      !isPmRole &&
+                      (m.readyToBillInstallments.length > 0 ||
+                        m.overdueAmount > 0)
                     ) {
                       const inst =
                         m.readyToBillInstallments[0] ||
@@ -719,7 +874,7 @@ export function ProductiveHomeDashboard() {
                         label: `Đòi tiền ${inst?.name.split(":")[0] || "Đợt TT"} (${formatCompactMoney(inst?.amount || m.overdueAmount)})`,
                         statusLabel: "Thu tiền",
                         statusClass: "bg-amber-50 text-amber-800 border border-amber-200/70",
-                        assignee: "Thảo (AM)",
+                        assignee: contract.amOwner || user?.full_name || "AM",
                         onClick: () => setActiveScreen("billing-vat"),
                       })
                     }
@@ -733,7 +888,7 @@ export function ProductiveHomeDashboard() {
                         label: `Hoàn tất danh mục khởi động (${m.kickoffEval.completedCount}/4 mục)`,
                         statusLabel: "Chuẩn bị",
                         statusClass: "bg-slate-100 text-slate-700",
-                        assignee: "Thảo (AM)",
+                        assignee: contract.amOwner || user?.full_name || "AM",
                         onClick: () => openContractDetail(contract.id),
                       })
                     }
@@ -761,11 +916,11 @@ export function ProductiveHomeDashboard() {
                         {/* Dòng Cha: Tên Dự án */}
                         <tr
                           onClick={() => openContractDetail(contract.id)}
-                          className="bg-slate-50/70 hover:bg-slate-100/70 cursor-pointer"
+                          className="bg-slate-100/85 hover:bg-blue-50/70 border-y border-slate-200/80 cursor-pointer transition-colors"
                         >
-                          <td colSpan={3} className="py-2.5 px-2.5">
+                          <td colSpan={3} className="py-2.5 px-3">
                             <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs text-slate-500">
+                              <span className="rounded bg-white px-1.5 py-0.5 border border-slate-200 font-mono text-xs font-medium text-slate-600">
                                 {contract.contractCode.split("/")[0]}
                               </span>
                               <span className="font-semibold text-slate-900">
@@ -874,17 +1029,17 @@ export function ProductiveHomeDashboard() {
           </div>
 
           {/* KHỐI 2 (4 CỘT): SỔ THEO DÕI HỖ TRỢ 0Đ & PHỤ LỤC PHÁT SINH THEO TỪNG DỰ ÁN */}
-          <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-6 flex flex-col">
-            <div className="flex items-start justify-between gap-2 shrink-0 mb-3">
+          <div className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-6 flex flex-col overflow-hidden">
+            <div className="-mx-6 -mt-6 mb-4 px-6 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex items-start justify-between gap-2 shrink-0">
               <div>
-                <h2 className="text-base font-semibold text-slate-900">
-                  Sổ Hỗ trợ 0đ & Phụ lục phát sinh
+                <h2 className="text-base font-semibold text-white">
+                  Sổ Hỗ trợ 0đ &amp; Phụ lục phát sinh
                 </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <p className="text-xs text-blue-100/90 mt-0.5">
                   Sao chép bằng chứng hỗ trợ 0đ riêng theo từng khách hàng để đòi tiền / ký phụ lục
                 </p>
               </div>
-              <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700 shrink-0">
+              <span className="rounded-md bg-white/15 border border-white/25 px-2 py-1 text-xs font-semibold text-white shrink-0">
                 {grandTotals.totalFreeSupportCount} lần 0đ ({grandTotals.totalFreeSupportRealMd} ngày)
               </span>
             </div>
@@ -988,19 +1143,19 @@ export function ProductiveHomeDashboard() {
         {/* =====================================================================
             HÀNG DƯỚI: CÁC DỰ ÁN & MỐC BÀN GIAO ĐANG TRIỂN KHAI (TẬP TRUNG THEO DÕI HÀNG NGÀY)
            ===================================================================== */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4 overflow-hidden">
+          <div className="-mx-6 -mt-6 px-6 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Các Dự án & Mốc bàn giao đang triển khai
+              <h2 className="text-base font-semibold text-white">
+                Các Dự án &amp; Mốc bàn giao đang triển khai
               </h2>
-              <p className="text-sm text-slate-500 mt-0.5">
+              <p className="text-sm text-blue-100/90 mt-0.5">
                 Tập trung vào các dự án đang chạy và các mốc chưa hoàn thành để AM theo dõi sát tiến độ hàng ngày
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-xs">
+              <div className="inline-flex rounded-lg bg-white/15 border border-white/20 p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => {
@@ -1010,8 +1165,8 @@ export function ProductiveHomeDashboard() {
                   className={cn(
                     "rounded-md px-3 py-1.5 font-medium transition-colors",
                     onlyRunningInHome && !onlyRiskContracts
-                      ? "bg-white text-slate-900 shadow-xs font-semibold"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white text-[#0f234a] shadow-xs font-semibold"
+                      : "text-blue-100 hover:text-white"
                   )}
                 >
                   Đang chạy thực tế (
@@ -1027,7 +1182,7 @@ export function ProductiveHomeDashboard() {
                     "rounded-md px-3 py-1.5 font-medium transition-colors",
                     onlyRiskContracts
                       ? "bg-red-600 text-white shadow-xs font-semibold"
-                      : "text-slate-600 hover:text-slate-900"
+                      : "text-blue-100 hover:text-white"
                   )}
                 >
                   Vượt Target / Nguy cơ ({grandTotals.bleedingContractCount})
@@ -1041,8 +1196,8 @@ export function ProductiveHomeDashboard() {
                   className={cn(
                     "rounded-md px-3 py-1.5 font-medium transition-colors",
                     !onlyRunningInHome && !onlyRiskContracts
-                      ? "bg-white text-slate-900 shadow-xs font-semibold"
-                      : "text-slate-600 hover:text-slate-900"
+                      ? "bg-white text-[#0f234a] shadow-xs font-semibold"
+                      : "text-blue-100 hover:text-white"
                   )}
                 >
                   Tất cả ({contracts.length})
@@ -1052,7 +1207,7 @@ export function ProductiveHomeDashboard() {
               <button
                 type="button"
                 onClick={() => setActiveScreen("contracts")}
-                className="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors"
+                className="rounded-lg border border-white/80 bg-white hover:bg-blue-50 px-3 py-1.5 text-xs font-semibold text-[#0f234a] transition-colors"
               >
                 Mở toàn bộ danh mục Dự án →
               </button>
@@ -1258,9 +1413,26 @@ export function ProductiveHomeDashboard() {
                                     )}
                                   </div>
 
-                                  <span className="opacity-0 group-hover/ms:opacity-100 text-xs font-medium text-slate-500 shrink-0">
-                                    Mở dự án →
-                                  </span>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {!fm.isFinished &&
+                                      contract.phase === "IN_PROJECT" && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            handleOpenHomeQuickLog(contract, ms.id)
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded-md bg-[#0f234a] hover:bg-[#163468] text-white px-2 py-0.5 text-[11px] font-semibold transition-colors"
+                                          title={`Log ngày công nhanh cho ${ms.code}`}
+                                        >
+                                          <IconPlus className="size-3" />
+                                          <span>Log MD</span>
+                                        </button>
+                                      )}
+                                    <span className="opacity-0 group-hover/ms:opacity-100 text-xs font-medium text-slate-500">
+                                      Mở dự án →
+                                    </span>
+                                  </div>
                                 </div>
                               </td>
 
@@ -1377,6 +1549,98 @@ export function ProductiveHomeDashboard() {
           </div>
         </div>
       </div>
+      {/* DIALOG 1-CLICK LOG MANDAY NGAY TẠI TRANG CHỦ */}
+      <Dialog
+        open={Boolean(quickLogTarget)}
+        onOpenChange={(open) => !open && setQuickLogTarget(null)}
+      >
+        <DialogContent className="sm:max-w-md">
+          {quickLogTarget && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-base">
+                  Log Ngày Công Nhanh — {quickLogTarget.scopeCode}
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  {quickLogTarget.contractCode} • {quickLogTarget.scopeTitle}
+                  <br />
+                  Hiện tiêu:{" "}
+                  <strong className="text-slate-900">
+                    {quickLogTarget.realMd} /{" "}
+                    {roleView === "PM"
+                      ? `${quickLogTarget.targetMd} ngày (Giao PM)`
+                      : `${quickLogTarget.limitMd} ngày (Trần)`}
+                  </strong>
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3 py-2 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs text-slate-700">
+                      Số ngày công tiêu thêm (+ngày) *
+                    </Label>
+                    <Input
+                      type="number"
+                      step="0.5"
+                      min="0.25"
+                      autoFocus
+                      value={quickLogDeltaMd}
+                      onChange={(e) => setQuickLogDeltaMd(e.target.value)}
+                      className="h-9 text-sm font-semibold mt-1 tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs text-slate-700">Ngày ghi nhận</Label>
+                    <Input
+                      type="date"
+                      value={quickLogDate}
+                      onChange={(e) => setQuickLogDate(e.target.value)}
+                      className="h-9 text-sm mt-1"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <Label className="text-xs text-slate-700">
+                    Ghi chú tiến độ / Vướng mắc
+                  </Label>
+                  <Input
+                    value={quickLogNote}
+                    onChange={(e) => setQuickLogNote(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleSubmitHomeQuickLog()
+                    }}
+                    placeholder="VD: Hoàn thiện tích hợp API và kiểm thử nội bộ..."
+                    className="h-9 text-sm mt-1"
+                  />
+                </div>
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setQuickLogTarget(null)}
+                >
+                  Hủy
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={logMandaysMutation.isPending}
+                  onClick={() => void handleSubmitHomeQuickLog()}
+                  className="bg-[#0f234a] hover:bg-[#163468] text-white"
+                >
+                  {logMandaysMutation.isPending
+                    ? "Đang lưu..."
+                    : `Lưu +${quickLogDeltaMd || 0} ngày`}
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

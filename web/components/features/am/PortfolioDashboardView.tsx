@@ -2,9 +2,11 @@
 
 import * as React from "react"
 import {
+  IconDownload,
   IconPlus,
   IconSearch,
 } from "@tabler/icons-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -28,6 +30,8 @@ import {
   calculateContractMetrics,
   ProjectPhase,
 } from "@/lib/mock/am-types"
+import { exportToCsv, ExportColumn } from "@/lib/utils/export-utils"
+import { formatDateVi } from "@/lib/utils/format-date"
 import { cn } from "@/lib/utils"
 
 const PHASE_BADGE_MAP: Record<
@@ -132,6 +136,57 @@ export function PortfolioDashboardView() {
     }
   }, [filteredContracts])
 
+  const handleExportCsv = () => {
+    if (filteredContracts.length === 0) {
+      toast.info("Không có dự án nào để xuất file CSV")
+      return
+    }
+    const rows = filteredContracts.map((c) => {
+      const m = calculateContractMetrics(c)
+      const remainingMd =
+        roleView === "PM"
+          ? m.effectiveTargetMandays - m.effectiveRealMandays
+          : m.surplusMandays
+      return {
+        contractCode: c.contractCode,
+        projectName: c.projectName,
+        customerName: c.customerName,
+        pmOwner: c.pmOwner.split("(")[0].trim(),
+        phaseLabel: PHASE_BADGE_MAP[c.phase]?.label || c.phase,
+        milestones: `${m.acceptedScopeCount}/${m.totalScopeCount}`,
+        totalValueVnd: m.totalContractValue,
+        realMd: m.effectiveRealMandays,
+        targetMd: m.effectiveTargetMandays,
+        limitMd: m.totalMaxMandays,
+        remainingMd,
+        startDate: formatDateVi(c.startDate),
+        expectedEndDate: formatDateVi(c.expectedEndDate),
+      }
+    })
+    const columns: ExportColumn[] = [
+      { header: "STT", key: "stt" },
+      { header: "Mã HĐ", key: "contractCode" },
+      { header: "Tên Dự án", key: "projectName" },
+      { header: "Khách hàng", key: "customerName" },
+      { header: "PM tổng", key: "pmOwner" },
+      { header: "Giai đoạn", key: "phaseLabel" },
+      { header: "Mốc hoàn thành", key: "milestones" },
+      ...(roleView !== "PM"
+        ? [{ header: "Giá trị HĐ (VNĐ)", key: "totalValueVnd" }]
+        : []),
+      { header: "Thực tế tiêu (ngày)", key: "realMd" },
+      { header: "Mức giao PM (ngày)", key: "targetMd" },
+      ...(roleView !== "PM"
+        ? [{ header: "Trần tối đa (ngày)", key: "limitMd" }]
+        : []),
+      { header: "Số dư quỹ (ngày)", key: "remainingMd" },
+      { header: "Ngày bắt đầu", key: "startDate" },
+      { header: "Ngày dự kiến HT", key: "expectedEndDate" },
+    ]
+    exportToCsv(rows, columns, "danh_sach_du_an", "DANH SACH DU AN & HOP DONG ERP-AM")
+    toast.success(`Đã xuất ${rows.length} dự án ra file Excel / CSV!`)
+  }
+
   return (
     <div className="space-y-5">
       {/* Top Bar */}
@@ -179,17 +234,42 @@ export function PortfolioDashboardView() {
           </div>
 
           <Button
-            onClick={() => setActiveScreen("create-contract")}
-            className="gap-1.5 bg-slate-900 hover:bg-slate-800 text-white h-9 px-4 text-sm font-medium rounded-lg"
+            type="button"
+            variant="outline"
+            onClick={handleExportCsv}
+            className="gap-1.5 h-9 px-3.5 text-sm font-medium border-slate-200 bg-white text-slate-700 hover:bg-slate-50 rounded-lg"
           >
-            <IconPlus className="size-4" />
-            Khởi tạo Dự án
+            <IconDownload className="size-4" />
+            <span className="hidden sm:inline">Xuất Excel / CSV</span>
           </Button>
+
+          {!isPmRole && (
+            <Button
+              onClick={() => setActiveScreen("create-contract")}
+              className="gap-1.5 bg-slate-900 hover:bg-slate-800 text-white h-9 px-4 text-sm font-medium rounded-lg"
+            >
+              <IconPlus className="size-4" />
+              Khởi tạo Dự án
+            </Button>
+          )}
         </div>
       </div>
 
       {/* Main Productive.io Flat Table Card */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-base font-semibold text-white">
+              Danh Sách Dự Án &amp; Hợp Đồng
+            </h2>
+            <span className="rounded-md bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white tabular-nums">
+              {filteredContracts.length} dự án
+            </span>
+          </div>
+          <span className="text-xs text-blue-100/90 hidden sm:inline">
+            Bấm vào từng dự án để xem chi tiết 4 chỉ số &amp; Mốc bàn giao
+          </span>
+        </div>
         {/* Filter Strip */}
         <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white">
           <div className="relative w-full sm:w-80">
@@ -272,7 +352,7 @@ export function PortfolioDashboardView() {
                 <th className="py-3 px-3 text-right font-medium">
                   Tiến độ Ngày công (Thực tiêu / Trần)
                 </th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
                   Số dư Quỹ
                 </th>
               </tr>
@@ -318,15 +398,20 @@ export function PortfolioDashboardView() {
                     </td>
 
                     {/* 3. Tên Dự án */}
-                    <td className="py-3.5 px-3">
-                      <span className="font-semibold text-slate-900 group-hover:underline">
+                    <td className="py-3.5 px-3 max-w-[240px]">
+                      <div
+                        className="font-semibold text-slate-900 group-hover:underline truncate"
+                        title={contract.projectName}
+                      >
                         {contract.projectName}
-                      </span>
+                      </div>
                     </td>
 
                     {/* 4. Khách hàng */}
-                    <td className="py-3.5 px-3 text-slate-600">
-                      {contract.customerName}
+                    <td className="py-3.5 px-3 text-slate-600 max-w-[180px]">
+                      <div className="truncate" title={contract.customerName}>
+                        {contract.customerName}
+                      </div>
                     </td>
 
                     {/* 5. PM Tổng */}
@@ -394,7 +479,7 @@ export function PortfolioDashboardView() {
                     </td>
 
                     {/* 9. Số dư Quỹ */}
-                    <td className="py-3.5 pl-3 pr-5 text-right tabular-nums">
+                    <td className="py-3.5 pl-3 pr-5 text-right tabular-nums sticky right-0 bg-white group-hover:bg-slate-50/90">
                       <span
                         className={cn(
                           "inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold",

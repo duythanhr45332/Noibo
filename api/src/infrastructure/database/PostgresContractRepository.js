@@ -583,6 +583,7 @@ class PostgresContractRepository {
       standard_manday_rate: 'standard_manday_rate',
       initial_max_mandays: 'initial_max_mandays',
       am_allocation_vnd: 'am_allocation_vnd',
+      am_advance_amount: 'am_advance_amount',
       base_contract_value: 'base_contract_value',
       approved_upsell_value: 'approved_upsell_value',
       vat_rate_percent: 'vat_rate_percent',
@@ -606,6 +607,10 @@ class PostgresContractRepository {
     if (patch.kickoff_checklist !== undefined) {
       params.push(JSON.stringify(patch.kickoff_checklist));
       fields.push(`kickoff_checklist = $${params.length}::jsonb`);
+    }
+    if (patch.handover !== undefined) {
+      params.push(JSON.stringify(patch.handover));
+      fields.push(`handover = $${params.length}::jsonb`);
     }
     if (patch.am_custom_tags !== undefined) {
       params.push(JSON.stringify(patch.am_custom_tags));

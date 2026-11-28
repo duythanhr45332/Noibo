@@ -32,6 +32,8 @@ export interface UpdateContractRequest {
      * @maximum 100
      */
   vat_rate_percent?: number;
+  am_advance_amount?: number;
   kickoff_checklist?: UpdateContractRequestKickoffChecklist;
+  handover?: Record<string, unknown>;
   am_custom_tags?: string[];
 }

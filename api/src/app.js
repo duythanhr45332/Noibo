@@ -26,6 +26,7 @@ const scopeItemRoutes = require('./infrastructure/web/routes/scope-item.routes')
 const changeRequestRoutes = require('./infrastructure/web/routes/change-request.routes');
 const installmentRoutes = require('./infrastructure/web/routes/installment.routes');
 const amExpenseRoutes = require('./infrastructure/web/routes/am-expense.routes');
+const amTaskRoutes = require('./infrastructure/web/routes/am-task.routes');
 const dashboardRoutes = require('./infrastructure/web/routes/dashboard.routes');
 const auditLogRoutes = require('./infrastructure/web/routes/audit-log.routes');
 
@@ -99,6 +100,7 @@ app.use('/api/v1/scope-items', scopeItemRoutes);
 app.use('/api/v1/change-requests', changeRequestRoutes);
 app.use('/api/v1/installments', installmentRoutes);
 app.use('/api/v1/am-expenses', amExpenseRoutes);
+app.use('/api/v1/am-tasks', amTaskRoutes);
 app.use('/api/v1/dashboard', dashboardRoutes);
 app.use('/api/v1/audit-logs', auditLogRoutes);
 
