@@ -19,6 +19,13 @@ services:
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required (minimum 32 characters)}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-}
       - COOKIE_SECURE=${COOKIE_SECURE:-true}
+      - ENABLE_SWAGGER=${ENABLE_SWAGGER:-false}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5092/api/v1/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     volumes:
       - erp_am_uploads:/app/uploads
 
@@ -26,6 +33,9 @@ services:
     image: ${CI_REGISTRY_IMAGE}/web:latest
     container_name: erp_am_web_deploy
     restart: always
+    depends_on:
+      api:
+        condition: service_healthy
     ports:
       - "5093:5093"
     environment:

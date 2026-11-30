@@ -238,6 +238,10 @@ class UpdateContract {
           entity_id: contractId,
           action: 'UPDATE_CONTRACT',
           old_values: {
+            name: existing.name,
+            owner_pm_id: existing.owner_pm_id,
+            end_date: existing.end_date,
+            drive_root_url: existing.drive_root_url,
             vat_rate_percent: existing.vat_rate_percent,
             base_contract_value: existing.base_contract_value,
             fixed_cost_allocation: existing.fixed_cost_allocation,

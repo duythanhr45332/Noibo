@@ -243,6 +243,7 @@ export interface ContractProject {
   expectedEndDate: string
   amOwner: string
   pmOwner: string
+  pmOwnerId?: string
   phase: ProjectPhase
 
   // Nhãn cảnh báo tự do của AM (Tagging / Label)

@@ -569,6 +569,8 @@ class PostgresContractRepository {
     const mapCol = {
       name: 'name',
       owner_pm_id: 'owner_pm_id',
+      start_date: 'start_date',
+      end_date: 'end_date',
       check_cycle_days: 'check_cycle_days',
       drive_root_url: 'drive_root_url',
       drive_permissions_verified: 'drive_permissions_verified',

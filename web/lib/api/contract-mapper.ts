@@ -248,6 +248,9 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
     expectedEndDate: toDateOnlyString(dto.end_date) || "",
     amOwner: dto.am_name || "AM Phụ trách",
     pmOwner: dto.pm_name || "PM Dự án",
+    pmOwnerId:
+      (dto as unknown as { owner_pm_id?: string | null }).owner_pm_id ||
+      undefined,
     phase: (dto.phase as ProjectPhase) || "PRE_PROJECT",
     checkCycleDays: (dto.check_cycle_days === 2 || dto.check_cycle_days === 5
       ? dto.check_cycle_days
@@ -349,6 +352,9 @@ export function mapApiContractSummaryToProject(dto: ContractSummaryDto): Contrac
     expectedEndDate: String(dto.end_date || "").slice(0, 10),
     amOwner: dto.am_name || "AM Phụ trách",
     pmOwner: dto.pm_name || "PM Dự án",
+    pmOwnerId:
+      (dto as unknown as { owner_pm_id?: string | null }).owner_pm_id ||
+      undefined,
     phase: (dto.phase as ProjectPhase) || "PRE_PROJECT",
     googleDriveUrl: "",
     drivePermissionsVerified: true,

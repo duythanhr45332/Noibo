@@ -57,7 +57,7 @@ const PHASE_BADGE_MAP: Record<
 }
 
 export function PortfolioDashboardView() {
-  const { contracts, isLoading: isContractsLoading } = useWorkspaceContracts({
+  const { contracts } = useWorkspaceContracts({
     includeDetails: false,
   })
   const { customerOptions: customers } = useWorkspaceCustomerOptions()
@@ -352,7 +352,7 @@ export function PortfolioDashboardView() {
                 <th className="py-3 px-3 text-right font-medium">
                   Tiến độ Ngày công (Thực tiêu / Trần)
                 </th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                   Số dư Quỹ
                 </th>
               </tr>
@@ -479,7 +479,7 @@ export function PortfolioDashboardView() {
                     </td>
 
                     {/* 9. Số dư Quỹ */}
-                    <td className="py-3.5 pl-3 pr-5 text-right tabular-nums sticky right-0 bg-white group-hover:bg-slate-50/90">
+                    <td className="py-3.5 pl-3 pr-5 text-right tabular-nums sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                       <span
                         className={cn(
                           "inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold",

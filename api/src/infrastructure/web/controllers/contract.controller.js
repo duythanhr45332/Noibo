@@ -98,6 +98,8 @@ const createContractSchema = z.object({
 const updateContractSchema = z.object({
   name: z.string().trim().min(2).max(255).optional(),
   owner_pm_id: z.string().uuid().nullable().optional(),
+  start_date: z.string().nullable().optional(),
+  end_date: z.string().nullable().optional(),
   check_cycle_days: z.coerce.number().int().min(1).max(30).optional(),
   drive_root_url: z.string().max(1000).nullable().optional(),
   drive_permissions_verified: z.boolean().optional(),
@@ -351,23 +353,7 @@ class ContractController {
         });
       }
 
-      const currentSum = await scopeItemRepository.sumLimitsByContract(req.params.id);
-      const ceiling =
-        Number(contract.initial_max_mandays || 0) + Number(contract.upsell_added_mandays || 0);
-      if (currentSum + payload.limit_mandays > ceiling) {
-        return res.status(HttpStatus.BAD_REQUEST).json({
-          success: false,
-          data: null,
-          errors: [
-            {
-              field: 'limit_mandays',
-              message: `Tổng Limit (${currentSum + payload.limit_mandays} MD) vượt trần Credit hợp đồng (${ceiling} MD)`,
-            },
-          ],
-          timestamp: new Date().toISOString(),
-        });
-      }
-
+      // Mô hình Đơn giá MD động: thêm Mốc mới sẽ tự động đồng bộ lại tổng Trần MD & Đơn giá 1 MD qua syncDynamicMandayRate
       const created = await scopeItemRepository.createForContract(req.params.id, payload);
       return res.status(HttpStatus.CREATED).json({
         success: true,

@@ -49,7 +49,10 @@ import {
   usePostApiV1ScopeItemsIdLogs,
   usePostApiV1ScopeItemsIdReopen,
 } from "@/lib/api/generated/scope-items/scope-items"
-import { usePatchApiV1InstallmentsIdPay } from "@/lib/api/generated/installments/installments"
+import {
+  usePatchApiV1InstallmentsIdPay,
+  usePatchApiV1InstallmentsIdVat,
+} from "@/lib/api/generated/installments/installments"
 import { usePatchApiV1ChangeRequestsId } from "@/lib/api/generated/change-requests/change-requests"
 import {
   isUuidString,
@@ -99,6 +102,7 @@ import {
   getEffectiveMandayRate,
   getMilestoneFourMetrics,
   getMilestoneFreeSupportUsedMd,
+  PaymentInstallment,
   PreKickoffChecklist,
   ProjectDocCategory,
   ScopeItem,
@@ -225,6 +229,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const reopenMutation = usePostApiV1ScopeItemsIdReopen()
   const disburseBonusMutation = usePostApiV1ScopeItemsIdDisburseBonus()
   const payInstallmentMutation = usePatchApiV1InstallmentsIdPay()
+  const updateInstallmentVatMutation = usePatchApiV1InstallmentsIdVat()
   const patchScopeMutation = usePatchApiV1ScopeItemsId()
   const createScopeMutation = usePostApiV1ContractsIdScopeItems()
   const createCrMutation = usePostApiV1ContractsIdChangeRequests()
@@ -387,6 +392,27 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const [newTagDraft, setNewTagDraft] = React.useState("")
   const [vatModalOpen, setVatModalOpen] = React.useState(false)
   const [vatRateDraft, setVatRateDraft] = React.useState<string>("0")
+
+  // Modal Sửa thông tin chung dự án (Tên HĐ, PM tổng, Hạn kết thúc, Link Drive, Chu kỳ check-in)
+  const [editProjectOpen, setEditProjectOpen] = React.useState(false)
+  const [editProjectName, setEditProjectName] = React.useState("")
+  const [editProjectPmId, setEditProjectPmId] = React.useState("")
+  const [editProjectEndDate, setEditProjectEndDate] = React.useState("")
+  const [editProjectDriveUrl, setEditProjectDriveUrl] = React.useState("")
+  const [editProjectCycleDays, setEditProjectCycleDays] = React.useState("7")
+
+  // Modal Xuất / Sửa Hóa đơn VAT ngay trong Tab 3 của Dự án
+  const instVatFileInputRef = React.useRef<HTMLInputElement | null>(null)
+  const [issuingVatInstallment, setIssuingVatInstallment] =
+    React.useState<PaymentInstallment | null>(null)
+  const [instVatStatusDraft, setInstVatStatusDraft] = React.useState<
+    "ISSUED" | "SENT_TO_ACCOUNTANT"
+  >("ISSUED")
+  const [instVatNumberDraft, setInstVatNumberDraft] = React.useState("")
+  const [instVatUrlDraft, setInstVatUrlDraft] = React.useState("")
+  const [instVatFileIdDraft, setInstVatFileIdDraft] = React.useState<
+    string | null
+  >(null)
 
   // Modal + Thêm Mốc bàn giao mới
   const [addScopeOpen, setAddScopeOpen] = React.useState(false)
@@ -698,6 +724,162 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
               )
             } finally {
               setPayingInstallmentId(null)
+            }
+          }
+
+          const handleOpenEditProject = () => {
+            const matchedPm = realUserOptions.find(
+              (u) =>
+                isUuidString(u.id) &&
+                (u.id === contract.pmOwnerId ||
+                  u.name.toLowerCase() === contract.pmOwner.split("(")[0].trim().toLowerCase())
+            )
+            setEditProjectName(contract.projectName || "")
+            setEditProjectPmId(
+              contract.pmOwnerId && isUuidString(contract.pmOwnerId)
+                ? contract.pmOwnerId
+                : matchedPm?.id || "__UNASSIGNED__"
+            )
+            setEditProjectEndDate(
+              contract.expectedEndDate
+                ? String(contract.expectedEndDate).slice(0, 10)
+                : ""
+            )
+            setEditProjectDriveUrl(contract.googleDriveUrl || "")
+            setEditProjectCycleDays(String(contract.checkCycleDays || 7))
+            setEditProjectOpen(true)
+          }
+
+          const handleSaveProjectInfo = async () => {
+            if (!isApiContract) return
+            const trimmedName = editProjectName.trim()
+            if (trimmedName.length < 2) {
+              toast.error("Tên dự án / hợp đồng cần tối thiểu 2 ký tự")
+              return
+            }
+            const parsedCycle = Math.max(
+              1,
+              Math.min(30, Math.round(Number(editProjectCycleDays) || 7))
+            )
+            const trimmedDrive = editProjectDriveUrl.trim()
+            if (
+              trimmedDrive &&
+              !/^https?:\/\//i.test(trimmedDrive)
+            ) {
+              toast.error("Link Google Drive phải bắt đầu bằng https:// hoặc http://")
+              return
+            }
+            try {
+              await updateContractMutation.mutateAsync({
+                id: contract.id,
+                data: {
+                  name: trimmedName,
+                  owner_pm_id:
+                    editProjectPmId &&
+                    editProjectPmId !== "__UNASSIGNED__" &&
+                    isUuidString(editProjectPmId)
+                      ? editProjectPmId
+                      : null,
+                  end_date: editProjectEndDate.trim() || null,
+                  drive_root_url: trimmedDrive || null,
+                  check_cycle_days: parsedCycle,
+                },
+              })
+              invalidateCurrentContract()
+              setEditProjectOpen(false)
+              toast.success("Đã cập nhật thông tin chung dự án!")
+            } catch (err) {
+              const axiosErr = err as {
+                response?: { data?: { errors?: Array<{ message?: string }> } }
+              }
+              toast.error(
+                axiosErr?.response?.data?.errors?.[0]?.message ||
+                  "Không thể cập nhật thông tin dự án"
+              )
+            }
+          }
+
+          const handleOpenInstallmentVatModal = (inst: PaymentInstallment) => {
+            setIssuingVatInstallment(inst)
+            setInstVatStatusDraft(
+              inst.vatInvoiceStatus === "SENT_TO_ACCOUNTANT"
+                ? "SENT_TO_ACCOUNTANT"
+                : "ISSUED"
+            )
+            setInstVatNumberDraft(inst.vatInvoiceNumber || "")
+            setInstVatUrlDraft(inst.vatInvoiceFileUrl || "")
+            setInstVatFileIdDraft(null)
+          }
+
+          const handleUploadInstallmentVatFile = async (file: File) => {
+            if (!isApiContract || !issuingVatInstallment) return
+            try {
+              const uploaded = await uploadScanMutation.mutateAsync({
+                data: {
+                  file,
+                  contract_id: contract.id,
+                  installment_id: issuingVatInstallment.id,
+                  category: "INVOICE",
+                },
+              })
+              const fileData = uploaded?.data
+              const fileUrl =
+                fileData?.url ||
+                (fileData?.file_id ? `/api/v1/files/${fileData.file_id}` : "")
+              if (!fileUrl) {
+                toast.error("Tải file thành công nhưng thiếu đường dẫn tệp")
+                return
+              }
+              setInstVatUrlDraft(fileUrl)
+              setInstVatFileIdDraft(fileData?.file_id || null)
+              toast.success(`Đã tải file Hóa đơn VAT "${file.name}"!`)
+            } catch (err) {
+              const axiosErr = err as {
+                response?: { data?: { errors?: Array<{ message?: string }> } }
+              }
+              toast.error(
+                axiosErr?.response?.data?.errors?.[0]?.message ||
+                  "Không thể tải file Hóa đơn VAT (PDF/Ảnh ≤ 15MB)"
+              )
+            }
+          }
+
+          const handleConfirmInstallmentVat = async () => {
+            if (!isApiContract || !issuingVatInstallment) return
+            const trimmedNumber = instVatNumberDraft.trim()
+            if (instVatStatusDraft === "ISSUED" && !trimmedNumber) {
+              toast.error("Vui lòng nhập Số hóa đơn VAT trước khi xác nhận Đã xuất")
+              return
+            }
+            try {
+              await updateInstallmentVatMutation.mutateAsync({
+                id: issuingVatInstallment.id,
+                data: {
+                  vat_invoice_status: instVatStatusDraft,
+                  vat_invoice_number: trimmedNumber || null,
+                  vat_invoice_file_id: instVatFileIdDraft || null,
+                  vat_invoice_file_url: instVatUrlDraft.trim() || null,
+                },
+              })
+              invalidateCurrentContract()
+              queryClient.invalidateQueries({
+                queryKey: ["/api/v1/installments/queue"],
+              })
+              toast.success(
+                instVatStatusDraft === "ISSUED"
+                  ? `Đã lưu Hóa đơn VAT #${trimmedNumber} cho ${issuingVatInstallment.name}!`
+                  : `Đã chuyển phiếu xuất VAT cho Kế toán (${issuingVatInstallment.name})!`
+              )
+              setIssuingVatInstallment(null)
+              setInstVatFileIdDraft(null)
+            } catch (err) {
+              const axiosErr = err as {
+                response?: { data?: { errors?: Array<{ message?: string }> } }
+              }
+              toast.error(
+                axiosErr?.response?.data?.errors?.[0]?.message ||
+                  "Không thể cập nhật thông tin Hóa đơn VAT"
+              )
             }
           }
 
@@ -1177,6 +1359,18 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                           <IconTag className="size-3.5" />
                           Nhãn ({(contract.amCustomTags || []).length})
                         </button>
+
+                        {canApproveChangeRequest && contract.phase !== "CLOSED" && (
+                          <button
+                            type="button"
+                            onClick={handleOpenEditProject}
+                            title="Sửa Tên HĐ, PM tổng, Hạn kết thúc và Link Google Drive"
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+                          >
+                            <IconEdit className="size-3.5" />
+                            <span>Sửa dự án</span>
+                          </button>
+                        )}
                       </div>
 
                       {/* Right: Drawer Triggers & Primary Action */}
@@ -1428,7 +1622,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     Thưởng 50% (Cách B)
                                   </th>
                                 )}
-                                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
+                                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                                   Thao tác nhanh
                                 </th>
                               </tr>
@@ -1499,13 +1693,16 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     </td>
 
                                     {/* 3. Tên Mốc bàn giao */}
-                                    <td className="py-3.5 px-3">
-                                      <div className="flex items-center gap-2">
-                                        <span className="font-semibold text-slate-900 group-hover:underline">
+                                    <td className="py-3.5 px-3 max-w-[260px]">
+                                      <div className="flex items-center gap-2 max-w-full">
+                                        <span
+                                          className="font-semibold text-slate-900 group-hover:underline truncate"
+                                          title={scopeItem.title}
+                                        >
                                           {scopeItem.title}
                                         </span>
                                         {scopeCrs.length > 0 && (
-                                          <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
+                                          <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600 shrink-0">
                                             +{scopeCrs.length} Phát sinh
                                           </span>
                                         )}
@@ -1513,10 +1710,13 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     </td>
 
                                     {/* 4. Người phụ trách */}
-                                    <td className="py-3.5 px-3">
-                                      <div className="flex items-center gap-2">
+                                    <td className="py-3.5 px-3 max-w-[165px]">
+                                      <div className="flex items-center gap-2 min-w-0">
                                         <PersonAvatar name={picName} />
-                                        <span className="text-slate-700">
+                                        <span
+                                          className="text-slate-700 truncate"
+                                          title={picName}
+                                        >
                                           {picName.split("(")[0].trim()}
                                         </span>
                                       </div>
@@ -1641,7 +1841,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
 
                                     {/* 9. Nút + Log MD 1-click ngay trên dòng Mốc */}
                                     <td
-                                      className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90"
+                                      className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       {!isFinished &&
@@ -2304,7 +2504,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   <th className="py-3 px-3">Hạn thanh toán</th>
                                   <th className="py-3 px-3">Hóa đơn VAT</th>
                                   <th className="py-3 px-3">Trạng thái thu</th>
-                                  <th className="py-3 pl-3 pr-5 text-right sticky right-0 bg-white">
+                                  <th className="py-3 pl-3 pr-5 text-right sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                                     Thao tác
                                   </th>
                                 </tr>
@@ -2323,13 +2523,25 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   contract.installments.map((inst) => {
                                     const isPaid = inst.paymentStatus === "PAID"
                                     const isOverdue = inst.paymentStatus === "OVERDUE"
+                                    const hasFullVat =
+                                      inst.vatInvoiceStatus === "ISSUED" &&
+                                      Boolean(inst.vatInvoiceNumber?.trim())
+                                    const vatHref =
+                                      inst.vatInvoiceFileUrl &&
+                                      (inst.vatInvoiceFileUrl.startsWith("/") ||
+                                        inst.vatInvoiceFileUrl.startsWith("http"))
+                                        ? inst.vatInvoiceFileUrl
+                                        : null
+
                                     return (
                                       <tr
                                         key={inst.id}
-                                        className="hover:bg-slate-50/80 whitespace-nowrap"
+                                        className="hover:bg-slate-50/80 whitespace-nowrap group"
                                       >
-                                        <td className="py-3.5 pl-5 pr-3 font-semibold text-slate-900">
-                                          {inst.name}
+                                        <td className="py-3.5 pl-5 pr-3 font-semibold text-slate-900 max-w-[220px]">
+                                          <div className="truncate" title={inst.name}>
+                                            {inst.name}
+                                          </div>
                                         </td>
                                         <td className="py-3.5 px-3 text-right tabular-nums text-slate-600">
                                           {inst.percentage}%
@@ -2337,17 +2549,34 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                         <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
                                           {formatMoney(inst.amount)}
                                         </td>
-                                        <td className="py-3.5 px-3 text-slate-600 max-w-[240px] truncate" title={inst.triggerMilestoneName || "—"}>
-                                          {inst.triggerMilestoneName || "—"}
+                                        <td className="py-3.5 px-3 text-slate-600 max-w-[210px]">
+                                          <div
+                                            className="truncate"
+                                            title={inst.triggerMilestoneName || "—"}
+                                          >
+                                            {inst.triggerMilestoneName || "—"}
+                                          </div>
                                         </td>
                                         <td className="py-3.5 px-3 tabular-nums text-slate-600">
                                           {formatDateVi(inst.dueDate)}
                                         </td>
                                         <td className="py-3.5 px-3 text-xs">
-                                          {inst.vatInvoiceStatus === "ISSUED" ? (
-                                            <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 border border-emerald-200">
-                                              ✓ Đã xuất {inst.vatInvoiceNumber ? `(#${inst.vatInvoiceNumber})` : ""}
-                                            </span>
+                                          {hasFullVat ? (
+                                            vatHref ? (
+                                              <a
+                                                href={vatHref}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                                                title="Mở file Hóa đơn VAT đã tải lên"
+                                              >
+                                                ✓ #{inst.vatInvoiceNumber}
+                                              </a>
+                                            ) : (
+                                              <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700 border border-emerald-200">
+                                                ✓ Đã xuất (#{inst.vatInvoiceNumber})
+                                              </span>
+                                            )
                                           ) : inst.vatInvoiceStatus === "SENT_TO_ACCOUNTANT" ? (
                                             <span className="inline-flex items-center rounded bg-blue-50 px-2 py-0.5 font-medium text-blue-700 border border-blue-200">
                                               Đã gửi kế toán
@@ -2372,27 +2601,49 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                             </span>
                                           )}
                                         </td>
-                                        <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
-                                          {!isPaid && contract.phase !== "CLOSED" ? (
-                                            <Button
-                                              type="button"
-                                              size="sm"
-                                              disabled={
-                                                payingInstallmentId === inst.id ||
-                                                payInstallmentMutation.isPending
-                                              }
-                                              onClick={() =>
-                                                handleMarkInstallmentPaid(inst.id, inst.name)
-                                              }
-                                              className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
-                                            >
-                                              {payingInstallmentId === inst.id
-                                                ? "Đang lưu..."
-                                                : "✓ Xác nhận đã thu"}
-                                            </Button>
-                                          ) : (
-                                            <span className="text-xs text-slate-400">—</span>
-                                          )}
+                                        <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/80 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+                                          <div className="inline-flex items-center justify-end gap-1.5">
+                                            {contract.phase !== "CLOSED" && (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                variant="outline"
+                                                disabled={!canConfirmBonusPayout}
+                                                title={
+                                                  canConfirmBonusPayout
+                                                    ? "Xuất hoặc cập nhật số Hóa đơn VAT & File PDF"
+                                                    : "Chỉ Kế toán / AM / BOD / Admin được xuất VAT"
+                                                }
+                                                onClick={() =>
+                                                  handleOpenInstallmentVatModal(inst)
+                                                }
+                                                className="h-7 px-2.5 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                                              >
+                                                {hasFullVat ? "Sửa VAT" : "+ Xuất VAT"}
+                                              </Button>
+                                            )}
+                                            {!isPaid && contract.phase !== "CLOSED" && (
+                                              <Button
+                                                type="button"
+                                                size="sm"
+                                                disabled={
+                                                  payingInstallmentId === inst.id ||
+                                                  payInstallmentMutation.isPending
+                                                }
+                                                onClick={() =>
+                                                  handleMarkInstallmentPaid(inst.id, inst.name)
+                                                }
+                                                className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
+                                              >
+                                                {payingInstallmentId === inst.id
+                                                  ? "Đang lưu..."
+                                                  : "✓ Đã thu"}
+                                              </Button>
+                                            )}
+                                            {contract.phase === "CLOSED" && (
+                                              <span className="text-xs text-slate-400">—</span>
+                                            )}
+                                          </div>
                                         </td>
                                       </tr>
                                     )
@@ -4612,6 +4863,305 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                         </>
                       )
                     })()}
+                </DialogContent>
+              </Dialog>
+
+              {/* DIALOG: SỬA THÔNG TIN CHUNG DỰ ÁN (TÊN HĐ, PM TỔNG, HẠN KẾT THÚC, LINK DRIVE) */}
+              <Dialog open={editProjectOpen} onOpenChange={setEditProjectOpen}>
+                <DialogContent className="sm:max-w-lg">
+                  <DialogHeader>
+                    <DialogTitle className="text-base">
+                      Sửa thông tin chung dự án — {contract.contractCode}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs">
+                      Cập nhật tên hợp đồng, PM tổng phụ trách, hạn hoàn thành dự kiến và thư mục Google Drive. Mọi thay đổi được ghi Audit Log tự động.
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  <div className="space-y-4 py-2 text-xs">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-semibold text-slate-700">
+                        Tên Hợp đồng / Dự án <span className="text-red-500">*</span>
+                      </Label>
+                      <Input
+                        value={editProjectName}
+                        onChange={(e) => setEditProjectName(e.target.value)}
+                        placeholder="VD: Hệ thống ERP Quản trị Sản xuất & Kho"
+                        className="h-9 text-sm"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold text-slate-700">
+                          PM Tổng phụ trách
+                        </Label>
+                        <Select
+                          value={editProjectPmId || "__UNASSIGNED__"}
+                          onValueChange={setEditProjectPmId}
+                        >
+                          <SelectTrigger className="h-9 text-xs">
+                            <SelectValue placeholder="Chọn PM phụ trách" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__UNASSIGNED__">
+                              Chưa phân công PM
+                            </SelectItem>
+                            {realUserOptions
+                              .filter((u) => isUuidString(u.id))
+                              .map((u) => (
+                                <SelectItem key={u.id} value={u.id}>
+                                  {u.label}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold text-slate-700">
+                          Hạn hoàn thành dự kiến
+                        </Label>
+                        <Input
+                          type="date"
+                          value={editProjectEndDate}
+                          onChange={(e) => setEditProjectEndDate(e.target.value)}
+                          className="h-9 text-xs tabular-nums"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <Label className="text-xs font-semibold text-slate-700">
+                          Link thư mục Google Drive gốc
+                        </Label>
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            value={editProjectDriveUrl}
+                            onChange={(e) => setEditProjectDriveUrl(e.target.value)}
+                            placeholder="https://drive.google.com/drive/folders/..."
+                            className="h-9 text-xs"
+                          />
+                          {/^https?:\/\//i.test(editProjectDriveUrl.trim()) && (
+                            <a
+                              href={editProjectDriveUrl.trim()}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                              title="Mở link Google Drive trong tab mới"
+                            >
+                              <IconExternalLink className="size-4" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold text-slate-700">
+                          Chu kỳ Check-in (ngày)
+                        </Label>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={30}
+                          value={editProjectCycleDays}
+                          onChange={(e) => setEditProjectCycleDays(e.target.value)}
+                          className="h-9 text-xs tabular-nums"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <DialogFooter className="gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setEditProjectOpen(false)}
+                    >
+                      Hủy
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={updateContractMutation.isPending}
+                      onClick={() => void handleSaveProjectInfo()}
+                      className="bg-[#0f234a] hover:bg-[#163468] text-white"
+                    >
+                      {updateContractMutation.isPending
+                        ? "Đang lưu..."
+                        : "Lưu thay đổi"}
+                    </Button>
+                  </DialogFooter>
+                </DialogContent>
+              </Dialog>
+
+              {/* DIALOG: XUẤT / SỬA HÓA ĐƠN VAT TRỰC TIẾP TRONG TAB 3 */}
+              <Dialog
+                open={Boolean(issuingVatInstallment)}
+                onOpenChange={(open) => {
+                  if (!open) {
+                    setIssuingVatInstallment(null)
+                    setInstVatFileIdDraft(null)
+                  }
+                }}
+              >
+                <DialogContent className="sm:max-w-md">
+                  <DialogHeader>
+                    <DialogTitle className="text-base">
+                      {issuingVatInstallment?.vatInvoiceStatus === "ISSUED"
+                        ? "Cập nhật Hóa đơn VAT"
+                        : "Xuất Hóa đơn VAT"}
+                    </DialogTitle>
+                    <DialogDescription className="text-xs">
+                      {issuingVatInstallment
+                        ? `${issuingVatInstallment.name} • Giá trị đợt: ${formatMoney(issuingVatInstallment.amount)}`
+                        : "Cập nhật số hóa đơn và bản PDF hóa đơn VAT cho đợt thanh toán."}
+                    </DialogDescription>
+                  </DialogHeader>
+
+                  {issuingVatInstallment && (
+                    <div className="space-y-4 py-2 text-xs">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold text-slate-700">
+                          Trạng thái hóa đơn VAT
+                        </Label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setInstVatStatusDraft("ISSUED")}
+                            className={cn(
+                              "rounded-lg border px-3 py-2 text-left transition-colors",
+                              instVatStatusDraft === "ISSUED"
+                                ? "border-emerald-600 bg-emerald-50 text-emerald-900 font-semibold"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            )}
+                          >
+                            <div className="text-xs">✓ Đã xuất hóa đơn</div>
+                            <div className="text-[11px] font-normal opacity-80 mt-0.5">
+                              Có số hóa đơn &amp; file PDF
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInstVatStatusDraft("SENT_TO_ACCOUNTANT")}
+                            className={cn(
+                              "rounded-lg border px-3 py-2 text-left transition-colors",
+                              instVatStatusDraft === "SENT_TO_ACCOUNTANT"
+                                ? "border-blue-600 bg-blue-50 text-blue-900 font-semibold"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            )}
+                          >
+                            <div className="text-xs">Gửi Kế toán xuất</div>
+                            <div className="text-[11px] font-normal opacity-80 mt-0.5">
+                              Đẩy sang hàng đợi VAT
+                            </div>
+                          </button>
+                        </div>
+                      </div>
+
+                      {instVatStatusDraft === "ISSUED" && (
+                        <>
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold text-slate-700">
+                              Số hóa đơn VAT <span className="text-red-500">*</span>
+                            </Label>
+                            <Input
+                              value={instVatNumberDraft}
+                              onChange={(e) => setInstVatNumberDraft(e.target.value)}
+                              placeholder="VD: HD-0001289"
+                              className="h-9 text-sm font-medium"
+                            />
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-xs font-semibold text-slate-700">
+                              Tệp PDF / Ảnh hóa đơn VAT
+                            </Label>
+                            <input
+                              ref={instVatFileInputRef}
+                              type="file"
+                              accept=".pdf,.png,.jpg,.jpeg"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0]
+                                if (file) void handleUploadInstallmentVatFile(file)
+                                e.target.value = ""
+                              }}
+                            />
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={uploadScanMutation.isPending}
+                                onClick={() => instVatFileInputRef.current?.click()}
+                                className="h-9 gap-1.5 shrink-0"
+                              >
+                                <IconUpload className="size-3.5" />
+                                {uploadScanMutation.isPending
+                                  ? "Đang tải..."
+                                  : "Tải file PDF/Ảnh"}
+                              </Button>
+                              <Input
+                                value={instVatUrlDraft}
+                                onChange={(e) => {
+                                  setInstVatUrlDraft(e.target.value)
+                                  setInstVatFileIdDraft(null)
+                                }}
+                                placeholder="Hoặc dán link file hóa đơn..."
+                                className="h-9 text-xs"
+                              />
+                            </div>
+                            {instVatUrlDraft.trim() &&
+                              (instVatUrlDraft.trim().startsWith("/") ||
+                                /^https?:\/\//i.test(instVatUrlDraft.trim())) && (
+                                <a
+                                  href={instVatUrlDraft.trim()}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline pt-0.5"
+                                >
+                                  <IconExternalLink className="size-3" />
+                                  Mở xem tệp hóa đơn hiện tại
+                                </a>
+                              )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  <DialogFooter className="gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setIssuingVatInstallment(null)
+                        setInstVatFileIdDraft(null)
+                      }}
+                    >
+                      Hủy
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={
+                        updateInstallmentVatMutation.isPending ||
+                        uploadScanMutation.isPending
+                      }
+                      onClick={() => void handleConfirmInstallmentVat()}
+                      className="bg-[#0f234a] hover:bg-[#163468] text-white"
+                    >
+                      {updateInstallmentVatMutation.isPending
+                        ? "Đang lưu..."
+                        : instVatStatusDraft === "ISSUED"
+                          ? "Lưu Hóa đơn VAT"
+                          : "Gửi Kế toán"}
+                    </Button>
+                  </DialogFooter>
                 </DialogContent>
               </Dialog>
 

@@ -120,16 +120,11 @@ export function AmExpensesView() {
 
   // Modal + Ghi khoản chi AM mới (Taxi, Ship, Tiếp khách...)
   const [addExpenseOpen, setAddExpenseOpen] = React.useState(false)
-  const [expContractId, setExpContractId] = React.useState(
-    contracts[0]?.id || ""
-  )
-
-  React.useEffect(() => {
-    setExpContractId((prev) => {
-      if (prev && contracts.some((c) => c.id === prev)) return prev
-      return contracts[0]?.id || ""
-    })
-  }, [contracts])
+  const [expContractId, setExpContractId] = React.useState("")
+  const effectiveExpContractId =
+    expContractId && contracts.some((c) => c.id === expContractId)
+      ? expContractId
+      : contracts[0]?.id || ""
   const [expCategory, setExpCategory] =
     React.useState<AmExpenseCategory>("TAXI")
   const [expDate, setExpDate] = React.useState(
@@ -142,13 +137,9 @@ export function AmExpensesView() {
   const [expReceiptName, setExpReceiptName] = React.useState("")
 
   const selectedExpContract = React.useMemo(
-    () => contracts.find((c) => c.id === expContractId) || null,
-    [contracts, expContractId]
+    () => contracts.find((c) => c.id === effectiveExpContractId) || null,
+    [contracts, effectiveExpContractId]
   )
-
-  React.useEffect(() => {
-    setExpScopeItemId("GENERAL")
-  }, [expContractId])
 
   const filteredContracts = React.useMemo(() => {
     return contracts.filter((c) => {
@@ -164,23 +155,6 @@ export function AmExpensesView() {
       return true
     })
   }, [contracts, projectFilter, searchQuery])
-
-  const projectAdvanceSummary = React.useMemo(() => {
-    let totalAdvanceVnd = 0
-    let totalSpentVnd = 0
-
-    filteredContracts.forEach((c) => {
-      const m = calculateContractMetrics(c)
-      totalAdvanceVnd += m.amAdvanceVnd
-      totalSpentVnd += m.amTotalSpentVnd
-    })
-
-    return {
-      totalAdvanceVnd,
-      totalSpentVnd,
-      totalRemainingVnd: totalAdvanceVnd - totalSpentVnd,
-    }
-  }, [filteredContracts])
 
   const allExpenseRows = React.useMemo<FlattenedExpenseRow[]>(() => {
     const list: FlattenedExpenseRow[] = []
@@ -205,11 +179,6 @@ export function AmExpensesView() {
     })
     return list
   }, [contracts, projectFilter, categoryFilter, searchQuery])
-
-  const totalLedgerAmountVnd = React.useMemo(
-    () => allExpenseRows.reduce((acc, r) => acc + r.expense.amountVnd, 0),
-    [allExpenseRows]
-  )
 
   const handleSaveAdvance = async () => {
     if (!editingAdvanceContract) return
@@ -248,7 +217,9 @@ export function AmExpensesView() {
       const res = await uploadReceiptMutation.mutateAsync({
         data: {
           file,
-          contract_id: isUuidString(expContractId) ? expContractId : undefined,
+          contract_id: isUuidString(effectiveExpContractId)
+            ? effectiveExpContractId
+            : undefined,
           category: "INVOICE",
         },
       })
@@ -269,7 +240,7 @@ export function AmExpensesView() {
   }
 
   const handleCreateExpense = async () => {
-    if (!expContractId) {
+    if (!effectiveExpContractId) {
       toast.error("Vui lòng chọn Dự án phát sinh chi phí")
       return
     }
@@ -279,7 +250,7 @@ export function AmExpensesView() {
     }
     const amt = Math.max(1000, Number(expAmountVnd) || 0)
 
-    if (!canQueryRealApi || !isUuidString(expContractId)) {
+    if (!canQueryRealApi || !isUuidString(effectiveExpContractId)) {
       toast.error("Không tìm thấy mã hợp đồng hợp lệ")
       return
     }
@@ -287,7 +258,7 @@ export function AmExpensesView() {
     try {
       await createExpenseMutation.mutateAsync({
         data: {
-          contract_id: expContractId,
+          contract_id: effectiveExpContractId,
           scope_item_id:
             expScopeItemId !== "GENERAL" && isUuidString(expScopeItemId)
               ? expScopeItemId
@@ -301,7 +272,7 @@ export function AmExpensesView() {
       })
       queryClient.invalidateQueries({ queryKey: ["/api/v1/contracts"] })
       queryClient.invalidateQueries({
-        queryKey: [`/api/v1/contracts/${expContractId}`],
+        queryKey: [`/api/v1/contracts/${effectiveExpContractId}`],
       })
       queryClient.invalidateQueries({ queryKey: ["/api/v1/am-expenses"] })
       toast.success("Đã ghi nhận khoản chi AM vào cơ sở dữ liệu!")
@@ -490,7 +461,7 @@ export function AmExpensesView() {
                   3. Số dư còn lại / Cần hoàn thêm
                 </th>
                 <th className="py-3 px-3 font-medium">Trạng thái đối soát</th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                   Cập nhật Tạm ứng
                 </th>
               </tr>
@@ -504,7 +475,7 @@ export function AmExpensesView() {
                 return (
                   <tr
                     key={contract.id}
-                    className="hover:bg-slate-50/90 transition-colors whitespace-nowrap"
+                    className="hover:bg-slate-50/90 transition-colors whitespace-nowrap group"
                   >
                     <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
                       {contract.contractCode}
@@ -554,7 +525,7 @@ export function AmExpensesView() {
                         </span>
                       )}
                     </td>
-                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
+                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                       <Button
                         size="sm"
                         variant="outline"
@@ -615,7 +586,7 @@ export function AmExpensesView() {
                 <th className="py-3 px-3 text-right font-medium">
                   Số tiền (VNĐ)
                 </th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                   Đối soát KT
                 </th>
               </tr>
@@ -630,7 +601,7 @@ export function AmExpensesView() {
                 return (
                   <tr
                     key={`${contract.id}-${expense.id}`}
-                    className="hover:bg-slate-50/90 transition-colors whitespace-nowrap"
+                    className="hover:bg-slate-50/90 transition-colors whitespace-nowrap group"
                   >
                     <td className="py-3.5 pl-5 pr-3">
                       {isReimbursed ? (
@@ -684,7 +655,7 @@ export function AmExpensesView() {
                     <td className="py-3.5 px-3 text-right tabular-nums font-semibold text-slate-900">
                       {formatMoney(expense.amountVnd)}
                     </td>
-                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
+                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                       <Button
                         size="sm"
                         variant="outline"
@@ -787,7 +758,13 @@ export function AmExpensesView() {
           <div className="space-y-3 py-2 text-xs">
             <div>
               <Label className="text-xs">Thuộc Dự án</Label>
-              <Select value={expContractId} onValueChange={setExpContractId}>
+              <Select
+                value={effectiveExpContractId}
+                onValueChange={(v) => {
+                  setExpContractId(v)
+                  setExpScopeItemId("GENERAL")
+                }}
+              >
                 <SelectTrigger className="h-8 text-xs mt-1">
                   <SelectValue />
                 </SelectTrigger>

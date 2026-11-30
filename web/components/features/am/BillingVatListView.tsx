@@ -47,7 +47,6 @@ import { useWorkspaceUi } from "@/components/providers/workspace-ui-provider"
 import { useWorkspaceCustomerOptions } from "@/lib/hooks/use-workspace-data"
 import { PersonAvatar } from "@/components/features/am/ProductiveHomeDashboard"
 import {
-  calculateContractMetrics,
   ContractProject,
   getMilestoneFourMetrics,
   PaymentInstallment,
@@ -118,9 +117,11 @@ export function BillingVatListView() {
 
   // Modal + Thêm Đợt thanh toán (Hỗ trợ gộp N-1 Mốc: M1 + M2 -> Đợt 1)
   const [addTrancheOpen, setAddTrancheOpen] = React.useState(false)
-  const [trancheContractId, setTrancheContractId] = React.useState(
-    contracts[0]?.id || ""
-  )
+  const [trancheContractId, setTrancheContractId] = React.useState("")
+  const effectiveTrancheContractId =
+    trancheContractId && contracts.some((c) => c.id === trancheContractId)
+      ? trancheContractId
+      : contracts[0]?.id || ""
   const [trancheName, setTrancheName] = React.useState("")
   const [tranchePct, setTranchePct] = React.useState("30")
   const [trancheAmount, setTrancheAmount] = React.useState("90000000")
@@ -128,13 +129,6 @@ export function BillingVatListView() {
   const [selectedMilestoneIds, setSelectedMilestoneIds] = React.useState<
     string[]
   >([])
-
-  React.useEffect(() => {
-    setTrancheContractId((prev) => {
-      if (prev && contracts.some((c) => c.id === prev)) return prev
-      return contracts[0]?.id || ""
-    })
-  }, [contracts])
 
   const allInstallmentRows = React.useMemo<FlattenedInstallmentRow[]>(() => {
     const list: FlattenedInstallmentRow[] = []
@@ -401,7 +395,10 @@ export function BillingVatListView() {
   }
 
   const handleCreateInstallment = async () => {
-    if (!trancheContractId || !isUuidString(trancheContractId)) {
+    if (
+      !effectiveTrancheContractId ||
+      !isUuidString(effectiveTrancheContractId)
+    ) {
       toast.error("Vui lòng chọn Hợp đồng / Dự án hợp lệ")
       return
     }
@@ -421,7 +418,7 @@ export function BillingVatListView() {
 
     try {
       await createInstallmentMutation.mutateAsync({
-        id: trancheContractId,
+        id: effectiveTrancheContractId,
         data: {
           label: trancheName.trim(),
           percentage: Math.max(0, Math.min(100, Number(tranchePct) || 0)),
@@ -433,7 +430,7 @@ export function BillingVatListView() {
           ),
         },
       })
-      invalidateBillingQueries(trancheContractId)
+      invalidateBillingQueries(effectiveTrancheContractId)
       toast.success(
         `Đã lưu đợt thanh toán "${trancheName.trim()}" vào cơ sở dữ liệu!`
       )
@@ -452,8 +449,9 @@ export function BillingVatListView() {
   }
 
   const selectedContractForNewTranche = React.useMemo(
-    () => contracts.find((c) => c.id === trancheContractId) || contracts[0],
-    [contracts, trancheContractId]
+    () =>
+      contracts.find((c) => c.id === effectiveTrancheContractId) || contracts[0],
+    [contracts, effectiveTrancheContractId]
   )
 
   const handleExportBillingCsv = () => {
@@ -639,7 +637,7 @@ export function BillingVatListView() {
                   </th>
                 )}
                 <th className="py-3 px-3 font-medium">Hóa đơn VAT</th>
-                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white z-20">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white z-20 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                   Thao tác nhanh
                 </th>
               </tr>
@@ -667,7 +665,7 @@ export function BillingVatListView() {
                 return (
                   <tr
                     key={`${contract.id}-${installment.id}`}
-                    className="hover:bg-slate-50/90 transition-colors whitespace-nowrap"
+                    className="hover:bg-slate-50/90 transition-colors whitespace-nowrap group"
                   >
                     {/* 1. Trạng thái thu */}
                     <td className="py-3.5 pl-5 pr-3">
@@ -761,7 +759,7 @@ export function BillingVatListView() {
                     </td>
 
                     {/* 8. Thao tác nhanh */}
-                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white">
+                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                       <div className="inline-flex items-center justify-end gap-1.5">
                         {!isPaid && (
                           <Button
@@ -875,7 +873,7 @@ export function BillingVatListView() {
                     </th>
                   </>
                 )}
-                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white z-20">
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white z-20 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                   Trạng thái Mở Khóa (Cách B)
                 </th>
               </tr>
@@ -888,7 +886,7 @@ export function BillingVatListView() {
                   <tr
                     key={`${contract.id}-${scopeItem.id}`}
                     onClick={() => openContractDetail(contract.id)}
-                    className="hover:bg-slate-50/90 cursor-pointer transition-colors whitespace-nowrap"
+                    className="hover:bg-slate-50/90 cursor-pointer transition-colors whitespace-nowrap group"
                   >
                     <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
                       {contract.contractCode}
@@ -951,7 +949,7 @@ export function BillingVatListView() {
                       </>
                     )}
                     <td
-                      className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white"
+                      className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]"
                       onClick={(e) => e.stopPropagation()}
                     >
                       {four.bonusUnlockStatus === "DISBURSED" ? (
@@ -1285,7 +1283,7 @@ export function BillingVatListView() {
             <div>
               <Label className="text-xs">Thuộc Dự án / Hợp đồng</Label>
               <Select
-                value={trancheContractId}
+                value={effectiveTrancheContractId}
                 onValueChange={(v) => {
                   setTrancheContractId(v)
                   setSelectedMilestoneIds([])

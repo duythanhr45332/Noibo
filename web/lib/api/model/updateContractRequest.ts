@@ -11,6 +11,10 @@ export interface UpdateContractRequest {
   name?: string;
   /** @nullable */
   owner_pm_id?: string | null;
+  /** @nullable */
+  start_date?: string | null;
+  /** @nullable */
+  end_date?: string | null;
   check_cycle_days?: number;
   /** @nullable */
   drive_root_url?: string | null;

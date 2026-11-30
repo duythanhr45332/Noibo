@@ -71,20 +71,12 @@ class UpdateScopeItem {
       );
     }
 
-    if (payload.limit_mandays !== undefined) {
-      const otherSum = await this.scopeItemRepository.sumLimitsByContract(
-        existing.contract_id,
-        scopeItemId
+    if (payload.limit_mandays !== undefined && nextLimit < 0) {
+      throw new ApiError(
+        HttpStatus.BAD_REQUEST,
+        'Limit Mandays của Mốc không được âm',
+        'limit_mandays'
       );
-      const contractCeiling =
-        Number(existing.initial_max_mandays || 0) + Number(existing.upsell_added_mandays || 0);
-      if (otherSum + nextLimit > contractCeiling) {
-        throw new ApiError(
-          HttpStatus.BAD_REQUEST,
-          `Tổng Limit các Mốc (${otherSum + nextLimit} MD) vượt trần Credit hợp đồng (${contractCeiling} MD)`,
-          'limit_mandays'
-        );
-      }
     }
 
     if (

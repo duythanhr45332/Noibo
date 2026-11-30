@@ -34,7 +34,6 @@ import { useAuth } from "@/components/providers/auth-provider"
 import { useWorkspaceUi } from "@/components/providers/workspace-ui-provider"
 import { useWorkspaceRole } from "@/lib/hooks/use-workspace-data"
 import { PersonAvatar } from "@/components/features/am/ProductiveHomeDashboard"
-import { calculateContractMetrics, Customer } from "@/lib/mock/am-types"
 import {
   useDeleteApiV1CustomersId,
   useGetApiV1Customers,
@@ -134,10 +133,11 @@ export function CustomerListView({
   const [selectedCustomerId, setSelectedCustomerId] = React.useState<string | null>(
     customerIdParam || null
   )
-
-  React.useEffect(() => {
+  const [prevCustomerIdParam, setPrevCustomerIdParam] = React.useState(customerIdParam)
+  if (prevCustomerIdParam !== customerIdParam) {
+    setPrevCustomerIdParam(customerIdParam)
     setSelectedCustomerId(customerIdParam || null)
-  }, [customerIdParam])
+  }
 
   React.useEffect(() => {
     const onPopState = () => {
@@ -516,7 +516,7 @@ export function CustomerListView({
                     {!isPmRole && (
                       <th className="py-3 px-3 text-right font-medium">Giá trị HĐ</th>
                     )}
-                    <th className="py-3 pl-3 pr-5 text-right font-medium">Mở dự án</th>
+                    <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">Mở dự án</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -534,14 +534,23 @@ export function CustomerListView({
                       <tr
                         key={ct.contract_id}
                         onClick={() => ct.contract_id && openContractDetail(ct.contract_id)}
-                        className="hover:bg-slate-50/90 cursor-pointer whitespace-nowrap"
+                        className="hover:bg-slate-50/90 cursor-pointer whitespace-nowrap group"
                       >
                         <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
                           {ct.code}
                         </td>
-                        <td className="py-3.5 px-3 font-semibold text-slate-900">{ct.name}</td>
-                        <td className="py-3.5 px-3 text-slate-700 text-xs">
-                          AM: {ct.am_name || "—"} • PM: {ct.pm_name || "—"}
+                        <td className="py-3.5 px-3 font-semibold text-slate-900 max-w-[260px]">
+                          <div className="truncate" title={ct.name || ""}>
+                            {ct.name}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-3 text-slate-700 text-xs max-w-[210px]">
+                          <div
+                            className="truncate"
+                            title={`AM: ${ct.am_name || "—"} • PM: ${ct.pm_name || "—"}`}
+                          >
+                            AM: {ct.am_name || "—"} • PM: {ct.pm_name || "—"}
+                          </div>
                         </td>
                         <td className="py-3.5 px-3">
                           <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
@@ -556,7 +565,7 @@ export function CustomerListView({
                             )}
                           </td>
                         )}
-                        <td className="py-3.5 pl-3 pr-5 text-right">
+                        <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                           <span className="inline-flex items-center gap-1 text-sm font-medium text-slate-700 hover:text-slate-900">
                             Mở <IconArrowRight className="size-4" />
                           </span>
@@ -669,7 +678,7 @@ export function CustomerListView({
                 {!isPmRole && (
                   <th className="py-3 px-3 text-right font-medium">Tổng quy mô HĐ</th>
                 )}
-                <th className="py-3 pl-3 pr-5 text-right font-medium">Thao tác</th>
+                <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">Thao tác</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
@@ -701,39 +710,65 @@ export function CustomerListView({
                       <td className="py-3.5 pl-5 pr-3 font-mono text-xs text-slate-500">
                         {cust.code}
                       </td>
-                      <td className="py-3.5 px-3">
-                        <div className="font-semibold text-slate-900 group-hover:underline">
+                      <td className="py-3.5 px-3 max-w-[230px]">
+                        <div
+                          className="font-semibold text-slate-900 group-hover:underline truncate"
+                          title={cust.name || ""}
+                        >
                           {cust.name}
                         </div>
                         {cust.industry && (
-                          <div className="text-xs text-slate-500 mt-0.5">{cust.industry}</div>
+                          <div
+                            className="text-xs text-slate-500 mt-0.5 truncate"
+                            title={cust.industry}
+                          >
+                            {cust.industry}
+                          </div>
                         )}
                       </td>
                       <td className="py-3.5 px-3 font-mono text-xs text-slate-600">
                         {cust.tax_code || "—"}
                       </td>
-                      <td className="py-3.5 px-3">
-                        <div className="flex items-center gap-2">
+                      <td className="py-3.5 px-3 max-w-[210px]">
+                        <div
+                          className="flex items-center gap-2 max-w-full"
+                          title={[
+                            cust.tech_contact?.name || "—",
+                            cust.tech_contact?.phone ? `(${cust.tech_contact.phone})` : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")}
+                        >
                           <PersonAvatar name={cust.tech_contact?.name || "KT"} />
-                          <span className="font-medium text-slate-900">
+                          <span className="font-medium text-slate-900 truncate">
                             {cust.tech_contact?.name || "—"}
                           </span>
                           {cust.tech_contact?.phone && (
-                            <span className="text-xs text-slate-500">
+                            <span className="text-xs text-slate-500 shrink-0">
                               ({cust.tech_contact.phone})
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="py-3.5 px-3">
-                        <span className="text-slate-800">
-                          {cust.accounting_contact?.name || "—"}
-                        </span>{" "}
-                        {cust.accounting_contact?.email && (
-                          <span className="text-xs text-slate-500">
-                            • {cust.accounting_contact.email}
-                          </span>
-                        )}
+                      <td className="py-3.5 px-3 max-w-[220px]">
+                        <div
+                          className="truncate"
+                          title={[
+                            cust.accounting_contact?.name || "—",
+                            cust.accounting_contact?.email || "",
+                          ]
+                            .filter(Boolean)
+                            .join(" • ")}
+                        >
+                          <span className="text-slate-800">
+                            {cust.accounting_contact?.name || "—"}
+                          </span>{" "}
+                          {cust.accounting_contact?.email && (
+                            <span className="text-xs text-slate-500">
+                              • {cust.accounting_contact.email}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-3 text-center">
                         <span className="rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
@@ -746,7 +781,7 @@ export function CustomerListView({
                         </td>
                       )}
                       <td
-                        className="py-3.5 pl-3 pr-5 text-right"
+                        className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex items-center justify-end gap-1">

@@ -64,6 +64,9 @@ export function AuthProvider({ children, initialUser = null }: { children: React
       } else {
         setUser(null)
         setIsAuthenticated(false)
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          window.location.replace('/login?session_expired=true')
+        }
       }
     } catch {
       lastFetchedAtRef.current = Date.now()
@@ -84,21 +87,26 @@ export function AuthProvider({ children, initialUser = null }: { children: React
       setUser(null)
       setIsAuthenticated(false)
       if (typeof window !== 'undefined') {
-        window.location.href = '/login'
+        window.location.replace('/login')
       }
     }
   }, [])
 
   React.useEffect(() => {
-    fetchUser()
+    const timer = window.setTimeout(() => {
+      void fetchUser()
+    }, 0)
 
     const handleFocus = () => {
       if (Date.now() - lastFetchedAtRef.current > FOCUS_RECHECK_INTERVAL_MS) {
-        fetchUser()
+        void fetchUser()
       }
     }
     window.addEventListener('focus', handleFocus)
-    return () => window.removeEventListener('focus', handleFocus)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', handleFocus)
+    }
   }, [fetchUser])
 
   const hasPermission = React.useCallback((module: string, action: string) => {

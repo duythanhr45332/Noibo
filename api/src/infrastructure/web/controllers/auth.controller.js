@@ -40,6 +40,7 @@ function getCookieSecurityOptions(req) {
     httpOnly: true,
     secure: isSecureRequest,
     sameSite: isSecureRequest ? 'strict' : 'lax',
+    path: '/',
   };
 }
 
@@ -56,9 +57,10 @@ function setAuthCookies(req, res, { token, refreshToken }) {
   }
 }
 
-function clearAuthCookies(res) {
-  res.clearCookie('token');
-  res.clearCookie('refreshToken');
+function clearAuthCookies(req, res) {
+  const base = getCookieSecurityOptions(req);
+  res.clearCookie('token', base);
+  res.clearCookie('refreshToken', base);
 }
 
 const loginSchema = z.object({
@@ -107,7 +109,7 @@ class AuthController {
    */
   async session(req, res) {
     const respondGuest = (shouldClearCookies = false) => {
-      if (shouldClearCookies) clearAuthCookies(res);
+      if (shouldClearCookies) clearAuthCookies(req, res);
       return res.status(HttpStatus.OK).json({
         success: true,
         data: { authenticated: false, user: null },
@@ -204,7 +206,7 @@ class AuthController {
       if (refreshToken) {
         await tokenRepository.revokeToken(refreshToken);
       }
-      clearAuthCookies(res);
+      clearAuthCookies(req, res);
 
       return res.status(HttpStatus.OK).json({
         success: true,
@@ -223,7 +225,7 @@ class AuthController {
         (req.body && req.body.refreshToken) ||
         (req.cookies && req.cookies.refreshToken);
       if (!refreshToken) {
-        clearAuthCookies(res);
+        clearAuthCookies(req, res);
 
         return res.status(HttpStatus.UNAUTHORIZED).json({
           success: false,
@@ -250,7 +252,7 @@ class AuthController {
           timestamp: new Date().toISOString(),
         });
       } catch (err) {
-        clearAuthCookies(res);
+        clearAuthCookies(req, res);
         throw err;
       }
     } catch (error) {

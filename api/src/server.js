@@ -12,9 +12,15 @@ const {
   stopMaintenanceCron,
 } = require('./infrastructure/jobs/maintenance-cron');
 
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, (err) => {
+    if (err) {
+        console.error(`❌ Không thể khởi động ERP-AM Backend trên cổng ${PORT}:`, err.message);
+        process.exit(1);
+    }
     console.log(`🚀 Hệ thống ERP-AM Backend đang chạy tại http://localhost:${PORT}`);
-    console.log(`- Swagger UI: http://localhost:${PORT}/api-docs`);
+    if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
+        console.log(`- Swagger UI: http://localhost:${PORT}/api-docs`);
+    }
     console.log(`- API Auth (Đăng nhập): http://localhost:${PORT}/api/v1/auth/login`);
     console.log(`- API Users (Nhân sự): http://localhost:${PORT}/api/v1/users`);
     console.log(`- API Roles (Phân quyền): http://localhost:${PORT}/api/v1/roles`);

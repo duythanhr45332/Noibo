@@ -1,5 +1,8 @@
 require('dotenv').config();
-const { Pool } = require('pg');
+const { Pool, types } = require('pg');
+
+// Giữ nguyên định dạng YYYY-MM-DD cho kiểu DATE (OID 1082) tránh lệch 1 ngày giữa UTC và UTC+7
+types.setTypeParser(1082, (val) => val);
 
 // Khởi tạo Connection Pool theo quy chuẩn TECHNICAL_GUIDELINE.md
 const pool = new Pool({

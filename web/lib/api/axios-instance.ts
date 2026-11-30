@@ -53,8 +53,13 @@ function isAuthBypassEndpoint(url?: string): boolean {
   )
 }
 
-function isProtectedAdminRoute(pathname: string): boolean {
-  return pathname === '/users' || pathname.startsWith('/users/')
+let isRedirectingToLogin = false
+
+function redirectToSessionExpiredLogin() {
+  if (typeof window === 'undefined' || isRedirectingToLogin) return
+  if (window.location.pathname === '/login') return
+  isRedirectingToLogin = true
+  window.location.replace('/login?session_expired=true')
 }
 
 function attachAuthRefreshInterceptor(instance: AxiosInstance) {
@@ -77,10 +82,7 @@ function attachAuthRefreshInterceptor(instance: AxiosInstance) {
           await performTokenRefresh()
           return instance(originalRequest)
         } catch (refreshErr) {
-          const pathname = window.location.pathname
-          if (isProtectedAdminRoute(pathname)) {
-            window.location.href = '/login?session_expired=true'
-          }
+          redirectToSessionExpiredLogin()
           return Promise.reject(refreshErr)
         }
       }

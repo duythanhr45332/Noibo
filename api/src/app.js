@@ -12,6 +12,7 @@ const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
 const db = require('./config/database');
 const logger = require('./utils/logger');
+const ApiError = require('./utils/api-error');
 const HttpStatus = require('./utils/http-status');
 const { apiGeneralRateLimiter } = require('./infrastructure/web/middlewares/rate-limit.middleware');
 
@@ -38,34 +39,85 @@ app.set('trust proxy', 1);
 // Security & Parsing Middlewares
 app.use(helmet());
 
-const allowedOrigins = process.env.ALLOWED_ORIGINS
-  ? process.env.ALLOWED_ORIGINS.split(',').map((o) => o.trim())
-  : ['http://localhost:3001', 'http://127.0.0.1:3001'];
+const isProduction = process.env.NODE_ENV === 'production';
+
+const configuredAllowedOrigins = process.env.ALLOWED_ORIGINS
+  ? process.env.ALLOWED_ORIGINS.split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  : [];
+
+const allowedOrigins =
+  configuredAllowedOrigins.length > 0
+    ? configuredAllowedOrigins
+    : ['http://localhost:3001', 'http://127.0.0.1:3001'];
+
+if (isProduction && configuredAllowedOrigins.length === 0) {
+  logger.warn(
+    '[SECURITY WARN] ALLOWED_ORIGINS chưa được cấu hình ở môi trường production — chỉ cho phép request cùng host (same-origin) hoặc localhost.'
+  );
+}
+
+function isSameOriginProxyRequest(req, origin) {
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    const rawForwardedHost = String(req.headers['x-forwarded-host'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const rawHost = String(req.headers.host || '').trim().toLowerCase();
+    return Boolean(
+      originHost && (originHost === rawForwardedHost || originHost === rawHost)
+    );
+  } catch {
+    return false;
+  }
+}
 
 app.use(
-  cors({
-    origin: function (origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) {
-        return callback(null, true);
-      }
-      if (process.env.NODE_ENV === 'production' || Boolean(process.env.ALLOWED_ORIGINS)) {
-        return callback(new Error(`Origin ${origin} is not allowed by CORS policy`));
-      }
-      return callback(null, true);
-    },
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-  }),
+  cors((req, callback) => {
+    const rawOrigin = req.headers.origin;
+    const baseOptions = {
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
+    };
+
+    if (!rawOrigin) {
+      return callback(null, { ...baseOptions, origin: true });
+    }
+
+    const normalizedOrigin = String(rawOrigin).trim().replace(/\/+$/, '');
+    if (allowedOrigins.includes(normalizedOrigin)) {
+      return callback(null, { ...baseOptions, origin: true });
+    }
+
+    if (
+      configuredAllowedOrigins.length === 0 &&
+      (!isProduction || isSameOriginProxyRequest(req, normalizedOrigin))
+    ) {
+      return callback(null, { ...baseOptions, origin: true });
+    }
+
+    return callback(
+      new ApiError(
+        HttpStatus.FORBIDDEN,
+        `Origin ${normalizedOrigin} is not allowed by CORS policy`,
+        'cors'
+      )
+    );
+  })
 );
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use(cookieParser());
-app.use(morgan('dev'));
+app.use(morgan(isProduction ? 'combined' : 'dev'));
 
-// Swagger Documentation
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// Swagger Documentation (ẩn mặc định ở Production trừ khi bật ENABLE_SWAGGER=true)
+if (!isProduction || process.env.ENABLE_SWAGGER === 'true') {
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+}
 
 // Health Check Endpoint
 app.get('/api/v1/health', async (req, res) => {
@@ -81,7 +133,7 @@ app.get('/api/v1/health', async (req, res) => {
     return res.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       success: false,
       message: 'Database connection failed',
-      error: error.message,
+      ...(isProduction ? {} : { error: error.message }),
     });
   }
 });
@@ -132,8 +184,16 @@ app.use((err, req, res, next) => {
 
   const statusCode =
     err.statusCode || err.status || HttpStatus.INTERNAL_SERVER_ERROR;
+  const shouldMaskInternalError =
+    isProduction && statusCode >= 500 && !(err instanceof ApiError);
+  const safeMessage = shouldMaskInternalError
+    ? 'Lỗi hệ thống nội bộ, vui lòng thử lại sau.'
+    : err.message || 'Lỗi hệ thống nội bộ, vui lòng thử lại sau.';
+  const safeCode = shouldMaskInternalError
+    ? 'INTERNAL_SERVER_ERROR'
+    : err.code || 'INTERNAL_SERVER_ERROR';
 
-  if (Array.isArray(err.errors) && err.errors.length > 0) {
+  if (Array.isArray(err.errors) && err.errors.length > 0 && !shouldMaskInternalError) {
     return res.status(statusCode).json({
       success: false,
       data: null,
@@ -146,13 +206,13 @@ app.use((err, req, res, next) => {
     success: false,
     data: null,
     error: {
-      code: err.code || 'INTERNAL_SERVER_ERROR',
-      message: err.message || 'Lỗi hệ thống nội bộ, vui lòng thử lại sau.',
+      code: safeCode,
+      message: safeMessage,
     },
     errors: [
       {
-        field: err.field || 'general',
-        message: err.message || 'Lỗi hệ thống nội bộ, vui lòng thử lại sau.',
+        field: shouldMaskInternalError ? 'general' : err.field || 'general',
+        message: safeMessage,
       },
     ],
     timestamp: new Date().toISOString(),
