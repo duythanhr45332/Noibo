@@ -1,6 +1,8 @@
 const {
   computeTaxBreakdownFromItems,
   computeContractCredit,
+  computeTotalContractCreditAndRate,
+  resolvePostFinishBonusState,
   computeInstallmentVatParts,
   validateScopeLimits,
   stripFinancialFieldsForRole,
@@ -87,5 +89,72 @@ describe('contract-finance.service', () => {
     expect(forPm.scope_items[0].amount_before_vat).toBeNull();
     expect(forPm.scope_items[0].limit_mandays).toBe(50);
     expect(forPm.installments[0].amount_total).toBeNull();
+  });
+
+  it('computes unified dynamic MD rate including approved Upsell credit without double-counting upsell MD', () => {
+    // Base: 500M - 65M - 25M - 20%(100M) = 310M Credit Y (100 base MD)
+    // Upsell: 50M * (1 - 20%) = 40M Credit Y (+10 upsell MD)
+    // Total Credit Y = 350M / 110 total MD = 3,181,818 VNĐ/MD; initial_max_mandays stays 100
+    const res = computeTotalContractCreditAndRate({
+      baseContractValue: 500_000_000,
+      approvedUpsellValue: 50_000_000,
+      fixedCostAllocation: 65_000_000,
+      salesCommissionAmount: 25_000_000,
+      riskReservePercent: 20,
+      totalLimitMandays: 110,
+      upsellAddedMandays: 10,
+    });
+
+    expect(res.baseCreditY).toBe(310_000_000);
+    expect(res.upsellCreditY).toBe(40_000_000);
+    expect(res.totalCreditY).toBe(350_000_000);
+    expect(res.initialMaxMandays).toBe(100);
+    expect(res.dynamicMandayRate).toBe(Math.floor(350_000_000 / 110));
+  });
+
+  it('prevents double 50% bonus payout after Reopen -> Re-Finish and preserves CLAWBACK_PENDING when eroded', () => {
+    // 1. Normal first-time finish with surplus & linked paid -> ELIGIBLE
+    const firstFinish = resolvePostFinishBonusState({
+      previousStatus: 'LOCKED',
+      previousPaidAmount: 0,
+      bonusDisbursedAt: null,
+      surplusMandays: 8,
+      computedBonusVnd: 10_000_000,
+      allLinkedPaid: true,
+    });
+    expect(firstFinish).toEqual({
+      bonusPayoutStatus: 'ELIGIBLE',
+      bonusPaidAmount: 10_000_000,
+    });
+
+    // 2. Previously DISBURSED (10M) -> Reopen (CLAWBACK_PENDING) -> Re-Finish with no erosion (still 10M)
+    // MUST return DISBURSED (NOT ELIGIBLE) so it cannot be paid twice!
+    const reFinishSame = resolvePostFinishBonusState({
+      previousStatus: 'CLAWBACK_PENDING',
+      previousPaidAmount: 10_000_000,
+      bonusDisbursedAt: '2026-11-20T00:00:00Z',
+      surplusMandays: 8,
+      computedBonusVnd: 10_000_000,
+      allLinkedPaid: true,
+    });
+    expect(reFinishSame).toEqual({
+      bonusPayoutStatus: 'DISBURSED',
+      bonusPaidAmount: 10_000_000,
+    });
+
+    // 3. Previously DISBURSED (10M) -> Reopen -> Dev logged extra MD -> Re-Finish surplus shrank to 6M
+    // MUST stay CLAWBACK_PENDING and preserve historical 10M paid amount for accountant reconciliation!
+    const reFinishEroded = resolvePostFinishBonusState({
+      previousStatus: 'CLAWBACK_PENDING',
+      previousPaidAmount: 10_000_000,
+      bonusDisbursedAt: '2026-11-20T00:00:00Z',
+      surplusMandays: 5,
+      computedBonusVnd: 6_000_000,
+      allLinkedPaid: true,
+    });
+    expect(reFinishEroded).toEqual({
+      bonusPayoutStatus: 'CLAWBACK_PENDING',
+      bonusPaidAmount: 10_000_000,
+    });
   });
 });

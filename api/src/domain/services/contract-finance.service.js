@@ -243,9 +243,88 @@ function stripFinancialFieldsForRole(contract, role) {
   return clone;
 }
 
+/**
+ * Tính tổng Credit Y (HĐ gốc + Phụ lục Upsell đã duyệt), Trần cơ sở (tách khỏi Upsell)
+ * và Đơn giá 1 MD động nhất quán giữa Backend và Frontend.
+ */
+function computeTotalContractCreditAndRate({
+  baseContractValue = 0,
+  approvedUpsellValue = 0,
+  fixedCostAllocation = 0,
+  salesCommissionAmount = 0,
+  riskReservePercent = 0,
+  totalLimitMandays = 0,
+  upsellAddedMandays = 0,
+  fallbackMandayRate = 2500000,
+}) {
+  const baseVal = Math.max(0, Math.round(Number(baseContractValue) || 0));
+  const upsellVal = Math.max(0, Math.round(Number(approvedUpsellValue) || 0));
+  const fixedCost = Math.max(0, Math.round(Number(fixedCostAllocation) || 0));
+  const commission = Math.max(0, Math.round(Number(salesCommissionAmount) || 0));
+  const riskPct = Math.min(100, Math.max(0, Number(riskReservePercent) || 0));
+
+  const baseRiskReserve = Math.round((baseVal * riskPct) / 100);
+  const baseCreditY = Math.max(0, baseVal - (fixedCost + commission + baseRiskReserve));
+  const upsellCreditY = Math.round(upsellVal * (1 - riskPct / 100));
+  const totalCreditY = baseCreditY + upsellCreditY;
+
+  const totalLimit = Math.max(0, Number(totalLimitMandays) || 0);
+  const upsellMd = Math.max(0, Number(upsellAddedMandays) || 0);
+  const initialMaxMandays = Math.max(0, Math.round(totalLimit - upsellMd));
+
+  const dynamicMandayRate =
+    totalCreditY > 0 && totalLimit > 0
+      ? Math.max(100000, Math.floor(totalCreditY / totalLimit))
+      : Math.max(100000, Math.round(Number(fallbackMandayRate) || 2500000));
+
+  return {
+    baseCreditY,
+    upsellCreditY,
+    totalCreditY,
+    initialMaxMandays,
+    dynamicMandayRate,
+  };
+}
+
+/**
+ * Xác định trạng thái & số tiền quỹ thưởng 50% khi Finish Mốc bàn giao.
+ * Chống chi thưởng trùng lần 2 nếu Mốc đã từng thực chi (DISBURSED) trước khi Reopen:
+ * - Nếu sau khi sửa & Finish lại, quỹ thưởng mới < số đã thực chi -> giữ CLAWBACK_PENDING để Kế toán đối trừ.
+ * - Nếu quỹ thưởng mới >= số đã thực chi -> khôi phục DISBURSED (không mở lại ELIGIBLE).
+ */
+function resolvePostFinishBonusState({
+  previousStatus = 'LOCKED',
+  previousPaidAmount = 0,
+  bonusDisbursedAt = null,
+  surplusMandays = 0,
+  computedBonusVnd = 0,
+  allLinkedPaid = false,
+}) {
+  const wasPreviouslyDisbursed =
+    previousStatus === 'CLAWBACK_PENDING' ||
+    previousStatus === 'DISBURSED' ||
+    Boolean(bonusDisbursedAt);
+
+  if (wasPreviouslyDisbursed) {
+    const paidVnd = Math.max(0, Math.round(Number(previousPaidAmount) || 0));
+    const nextBonusVnd = Math.max(0, Math.round(Number(computedBonusVnd) || 0));
+    return {
+      bonusPayoutStatus: nextBonusVnd < paidVnd ? 'CLAWBACK_PENDING' : 'DISBURSED',
+      bonusPaidAmount: paidVnd,
+    };
+  }
+
+  return {
+    bonusPayoutStatus: surplusMandays > 0 && allLinkedPaid ? 'ELIGIBLE' : 'LOCKED',
+    bonusPaidAmount: Math.max(0, Math.round(Number(computedBonusVnd) || 0)),
+  };
+}
+
 module.exports = {
   computeTaxBreakdownFromItems,
   computeContractCredit,
+  computeTotalContractCreditAndRate,
+  resolvePostFinishBonusState,
   computeInstallmentVatParts,
   validateScopeLimits,
   stripFinancialFieldsForRole,

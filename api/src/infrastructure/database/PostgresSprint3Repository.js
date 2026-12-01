@@ -293,6 +293,9 @@ class PostgresSprint3Repository {
           [taxBreakdown.grandTotalWithTax, addedLimitMd, cr.contract_id]
         );
 
+        // Đồng bộ lại tổng Credit Y (HĐ gốc + Upsell) & Đơn giá 1 MD động nhất quán sau khi duyệt Upsell
+        await scopeItemRepoForAutoCheck.syncDynamicMandayRate(cr.contract_id, client);
+
         // Sinh thêm Đợt thanh toán 3 cột VAT gắn với chính Mốc đó
         const maxSortRes = await client.query(
           `SELECT COALESCE(MAX(sort_order), 0)::int + 1 AS next_order FROM payment_installments WHERE contract_id = $1 AND deleted_at IS NULL`,
@@ -1021,6 +1024,7 @@ class PostgresSprint3Repository {
         SELECT
           COALESCE(SUM(amount_total) FILTER (WHERE payment_status = 'PAID'), 0)::bigint AS total_paid_amount,
           COALESCE(SUM(amount_total) FILTER (WHERE payment_status = 'OVERDUE'), 0)::bigint AS total_overdue_amount,
+          COUNT(DISTINCT contract_id) FILTER (WHERE payment_status = 'OVERDUE')::int AS overdue_contracts_count,
           COUNT(*) FILTER (WHERE vat_invoice_status = 'SENT_TO_ACCOUNTANT')::int AS vat_queue_count
         FROM payment_installments
         WHERE deleted_at IS NULL

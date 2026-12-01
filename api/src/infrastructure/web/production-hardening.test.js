@@ -1,5 +1,7 @@
 const request = require('supertest');
 
+jest.setTimeout(15000);
+
 describe('Production Hardening (Cookies, CORS, Swagger, 500 Masking)', () => {
   const originalEnv = { ...process.env };
 

@@ -5,6 +5,7 @@ const {
   computeTaxBreakdownFromItems,
   computeInstallmentVatParts,
   computeContractCredit,
+  computeTotalContractCreditAndRate,
   stripFinancialFieldsForRole,
 } = require('../../domain/services/contract-finance.service');
 const PostgresScopeItemRepository = require('../../infrastructure/database/PostgresScopeItemRepository');
@@ -170,37 +171,53 @@ class UpdateContract {
       payload.risk_reserve_percent !== undefined ||
       payload.standard_manday_rate !== undefined
     ) {
-      const credit = computeContractCredit({
-        baseContractValue: effectiveBaseContractValue + effectiveApprovedUpsellValue,
+      const existingTotalLimit = Array.isArray(existing.scope_items)
+        ? existing.scope_items.reduce((sum, s) => sum + Number(s.limit_mandays || 0), 0)
+        : Number(existing.initial_max_mandays || 0) + Number(existing.upsell_added_mandays || 0);
+      const upsellAddedMd = Math.max(0, Number(existing.upsell_added_mandays || 0));
+
+      const unifiedCredit = computeTotalContractCreditAndRate({
+        baseContractValue: effectiveBaseContractValue,
+        approvedUpsellValue: effectiveApprovedUpsellValue,
         fixedCostAllocation:
           payload.fixed_cost_allocation ?? existing.fixed_cost_allocation,
         salesCommissionAmount:
           payload.sales_commission_amount ?? existing.sales_commission_amount,
         riskReservePercent:
           payload.risk_reserve_percent ?? existing.risk_reserve_percent,
-        standardMandayRate:
+        totalLimitMandays: existingTotalLimit,
+        upsellAddedMandays: upsellAddedMd,
+        fallbackMandayRate:
           payload.standard_manday_rate ?? existing.standard_manday_rate,
       });
-      const existingTotalLimit = Array.isArray(existing.scope_items)
-        ? existing.scope_items.reduce((sum, s) => sum + Number(s.limit_mandays || 0), 0)
-        : Number(existing.initial_max_mandays || 0);
 
-      // Đơn giá 1 MD không cố định: nếu đổi chi phí/quỹ rủi ro mà không ghi đè đơn giá tay -> tính động = floor(Credit Y / Tổng Limit)
+      // Đơn giá 1 MD không cố định: nếu đổi chi phí/quỹ rủi ro/VAT mà không ghi đè đơn giá tay -> tính động = floor(Tổng Credit Y / Tổng Limit)
       const effectiveRate =
         payload.standard_manday_rate !== undefined
           ? Number(payload.standard_manday_rate)
-          : existingTotalLimit > 0 && credit.creditY > 0
-            ? Math.max(100000, Math.floor(credit.creditY / existingTotalLimit))
+          : existingTotalLimit > 0 && unifiedCredit.totalCreditY > 0
+            ? unifiedCredit.dynamicMandayRate
             : existing.standard_manday_rate;
 
-      nextPatch.am_allocation_vnd = credit.creditY;
+      const manualFallbackCredit = computeContractCredit({
+        baseContractValue: effectiveBaseContractValue,
+        fixedCostAllocation:
+          payload.fixed_cost_allocation ?? existing.fixed_cost_allocation,
+        salesCommissionAmount:
+          payload.sales_commission_amount ?? existing.sales_commission_amount,
+        riskReservePercent:
+          payload.risk_reserve_percent ?? existing.risk_reserve_percent,
+        standardMandayRate: effectiveRate,
+      });
+
+      nextPatch.am_allocation_vnd = unifiedCredit.totalCreditY;
       nextPatch.standard_manday_rate = effectiveRate;
       nextPatch.initial_max_mandays =
         payload.standard_manday_rate !== undefined
-          ? credit.initialMaxMandays
+          ? manualFallbackCredit.initialMaxMandays
           : existingTotalLimit > 0
-            ? Math.round(existingTotalLimit)
-            : credit.initialMaxMandays;
+            ? unifiedCredit.initialMaxMandays
+            : manualFallbackCredit.initialMaxMandays;
     }
 
     if (installmentVatUpdates) {

@@ -1,6 +1,10 @@
 const db = require('../../config/database');
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
+const {
+  computeTotalContractCreditAndRate,
+  resolvePostFinishBonusState,
+} = require('../../domain/services/contract-finance.service');
 
 class PostgresScopeItemRepository {
   async findByIdWithContract(scopeItemId) {
@@ -126,12 +130,18 @@ class PostgresScopeItemRepository {
     return updatedRow;
   }
 
-  async syncDynamicMandayRate(contractId) {
+  async syncDynamicMandayRate(contractId, dbClient = db) {
     if (!contractId) return;
-    const aggRes = await db.query(
+    const aggRes = await dbClient.query(
       `
         SELECT
-          c.am_allocation_vnd,
+          c.base_contract_value,
+          c.approved_upsell_value,
+          c.fixed_cost_allocation,
+          c.sales_commission_amount,
+          c.risk_reserve_percent,
+          c.upsell_added_mandays,
+          c.standard_manday_rate,
           COALESCE(SUM(s.limit_mandays), 0)::numeric(10,2) AS total_limit_md
         FROM contracts c
         LEFT JOIN scope_items s ON s.contract_id = c.contract_id AND s.deleted_at IS NULL
@@ -142,21 +152,30 @@ class PostgresScopeItemRepository {
     );
     const row = aggRes.rows[0];
     if (!row) return;
-    const creditY = Number(row.am_allocation_vnd || 0);
     const totalLimit = Number(row.total_limit_md || 0);
-    if (creditY > 0 && totalLimit > 0) {
-      const dynamicRate = Math.max(100000, Math.floor(creditY / totalLimit));
-      await db.query(
+    const calc = computeTotalContractCreditAndRate({
+      baseContractValue: row.base_contract_value,
+      approvedUpsellValue: row.approved_upsell_value,
+      fixedCostAllocation: row.fixed_cost_allocation,
+      salesCommissionAmount: row.sales_commission_amount,
+      riskReservePercent: row.risk_reserve_percent,
+      totalLimitMandays: totalLimit,
+      upsellAddedMandays: row.upsell_added_mandays,
+      fallbackMandayRate: row.standard_manday_rate,
+    });
+    if (calc.totalCreditY > 0 && totalLimit > 0) {
+      await dbClient.query(
         `
           UPDATE contracts
           SET
-            initial_max_mandays = $1,
-            standard_manday_rate = $2,
-            internal_unit_price = $2,
+            am_allocation_vnd = $1,
+            initial_max_mandays = $2,
+            standard_manday_rate = $3,
+            internal_unit_price = $3,
             updated_at = NOW()
-          WHERE contract_id = $3 AND deleted_at IS NULL
+          WHERE contract_id = $4 AND deleted_at IS NULL
         `,
-        [Math.round(totalLimit), dynamicRate, contractId]
+        [calc.totalCreditY, calc.initialMaxMandays, calc.dynamicMandayRate, contractId]
       );
     }
   }
@@ -596,8 +615,16 @@ class PostgresScopeItemRepository {
         linkedInstallments.length > 0 &&
         linkedInstallments.every((inst) => inst.payment_status === 'PAID');
 
-      const nextBonusPayoutStatus =
-        surplusMd > 0 && allLinkedPaid ? 'ELIGIBLE' : 'LOCKED';
+      const resolvedBonus = resolvePostFinishBonusState({
+        previousStatus: scope.bonus_payout_status,
+        previousPaidAmount: scope.bonus_paid_amount,
+        bonusDisbursedAt: scope.bonus_disbursed_at,
+        surplusMandays: surplusMd,
+        computedBonusVnd: bonusVnd,
+        allLinkedPaid,
+      });
+      const nextBonusPayoutStatus = resolvedBonus.bonusPayoutStatus;
+      const nextBonusPaidAmount = resolvedBonus.bonusPaidAmount;
 
       await client.query(
         `
@@ -610,11 +637,11 @@ class PostgresScopeItemRepository {
             accepted_date = NOW(),
             acceptance_note = $1,
             bonus_payout_status = $2,
-            bonus_paid_amount = CASE WHEN $3 > 0 THEN $3 ELSE bonus_paid_amount END,
+            bonus_paid_amount = $3,
             updated_at = NOW()
           WHERE scope_item_id = $4
         `,
-        [note || 'Đã Finish Mốc bàn giao', nextBonusPayoutStatus, bonusVnd, scopeItemId]
+        [note || 'Đã Finish Mốc bàn giao', nextBonusPayoutStatus, nextBonusPaidAmount, scopeItemId]
       );
 
       await client.query(
@@ -724,8 +751,11 @@ class PostgresScopeItemRepository {
         );
       }
 
-      const nextBonusPayoutStatus =
-        scope.bonus_payout_status === 'DISBURSED' ? 'CLAWBACK_PENDING' : 'LOCKED';
+      const wasEverDisbursed =
+        scope.bonus_payout_status === 'DISBURSED' ||
+        scope.bonus_payout_status === 'CLAWBACK_PENDING' ||
+        Boolean(scope.bonus_disbursed_at);
+      const nextBonusPayoutStatus = wasEverDisbursed ? 'CLAWBACK_PENDING' : 'LOCKED';
 
       await client.query(
         `
@@ -835,10 +865,16 @@ class PostgresScopeItemRepository {
         );
       }
 
-      if (scope.bonus_payout_status === 'DISBURSED') {
+      if (
+        scope.bonus_payout_status === 'DISBURSED' ||
+        scope.bonus_payout_status === 'CLAWBACK_PENDING' ||
+        Boolean(scope.bonus_disbursed_at)
+      ) {
         throw new ApiError(
           HttpStatus.BAD_REQUEST,
-          'Khoản thưởng 50% của Mốc này đã được xác nhận thực chi trước đó',
+          scope.bonus_payout_status === 'CLAWBACK_PENDING'
+            ? 'Mốc này đã từng thực chi thưởng và đang ở trạng thái chờ đối trừ (CLAWBACK_PENDING), không thể chi trùng lần 2'
+            : 'Khoản thưởng 50% của Mốc này đã được xác nhận thực chi trước đó',
           'bonus_payout_status'
         );
       }

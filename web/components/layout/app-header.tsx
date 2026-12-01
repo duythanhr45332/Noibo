@@ -38,6 +38,7 @@ import { useAuth } from "@/components/providers/auth-provider"
 import { useWorkspaceUi } from "@/components/providers/workspace-ui-provider"
 import { ChangePasswordModal } from "@/components/features/auth/ChangePasswordModal"
 import { useGetApiV1CustomersOptions } from "@/lib/api/generated/customers/customers"
+import { useGetApiV1DashboardSummary } from "@/lib/api/generated/dashboard/dashboard"
 import {
   useWorkspaceContracts,
   useWorkspaceRole,
@@ -105,29 +106,41 @@ export function AppHeader() {
   const [searchQuery, setSearchQuery] = React.useState("")
   const [activeIndex, setActiveIndex] = React.useState(0)
 
-  const { contracts } = useWorkspaceContracts({ includeDetails: true })
+  // Chỉ tải danh sách tóm tắt (1 request duy nhất, bỏ N+1 /contracts/:id trên mọi trang)
+  const { contracts } = useWorkspaceContracts({ includeDetails: false })
+  const dashboardSummaryQuery = useGetApiV1DashboardSummary({
+    query: { enabled: isAuthenticated },
+  })
   const customersOptionsQuery = useGetApiV1CustomersOptions({
     query: { enabled: isAuthenticated && searchOpen },
   })
+
+  const handleSearchOpenChange = React.useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      setSearchQuery("")
+      setActiveIndex(0)
+    }
+    setSearchOpen(nextOpen)
+  }, [])
 
   // Phím tắt toàn cục Ctrl + K / Cmd + K để nhảy thẳng tới dự án hoặc khách hàng
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault()
-        setSearchOpen((prev) => !prev)
+        setSearchOpen((prev) => {
+          const next = !prev
+          if (next) {
+            setSearchQuery("")
+            setActiveIndex(0)
+          }
+          return next
+        })
       }
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [])
-
-  React.useEffect(() => {
-    if (searchOpen) {
-      setSearchQuery("")
-      setActiveIndex(0)
-    }
-  }, [searchOpen])
 
   const quickSearchItems = React.useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -270,33 +283,45 @@ export function AppHeader() {
     canViewAuditLogs,
   ])
 
-  React.useEffect(() => {
-    setActiveIndex(0)
-  }, [searchQuery])
-
   const handleSelectSearchItem = React.useCallback((href: string) => {
     setSearchOpen(false)
     navigateWorkspace(href)
   }, [])
 
   const urgentCount = React.useMemo(() => {
-    let count = 0
+    let overLimitCount = 0
     contracts.forEach((c) => {
-      const totalLimit = c.scopeItems.reduce(
-        (acc, s) => acc + (s.limitMandays ?? s.estimatedMandays ?? 0),
-        0
-      )
-      const totalReal = c.scopeItems.reduce(
-        (acc, s) => acc + (s.actualMandays ?? 0),
-        0
-      )
-      const hasOverduePayment = c.installments.some(
-        (i) => i.paymentStatus === "OVERDUE"
-      )
-      if (totalReal > totalLimit || hasOverduePayment) count += 1
+      const totalLimit = c.initialMaxMandays || 0
+      const totalReal = c.actualConsumedMandays || 0
+      if (totalLimit > 0 && totalReal > totalLimit) {
+        overLimitCount += 1
+      }
     })
-    return count
-  }, [contracts])
+
+    const summaryData = (
+      dashboardSummaryQuery.data as
+        | {
+            data?: {
+              financials?: {
+                overdue_contracts_count?: number
+                total_overdue_amount?: number
+              } | null
+            }
+          }
+        | undefined
+    )?.data
+
+    const overdueContractsCount = isPmRole
+      ? 0
+      : Number(
+          summaryData?.financials?.overdue_contracts_count ??
+            (Number(summaryData?.financials?.total_overdue_amount || 0) > 0
+              ? 1
+              : 0)
+        )
+
+    return overLimitCount + overdueContractsCount
+  }, [contracts, dashboardSummaryQuery.data, isPmRole])
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-slate-200 bg-white text-slate-900">
@@ -358,7 +383,7 @@ export function AppHeader() {
           {isAuthenticated && (
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
+              onClick={() => handleSearchOpenChange(true)}
               title="Tìm nhanh Mã HĐ, Tên dự án hoặc Khách hàng (Ctrl + K)"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-1.5 text-[13px] text-slate-600 hover:text-slate-900 transition-colors"
             >
@@ -486,7 +511,7 @@ export function AppHeader() {
       <ChangePasswordModal open={changePwdOpen} onOpenChange={setChangePwdOpen} />
 
       {/* Hộp thoại Tìm kiếm nhanh toàn hệ thống (Ctrl + K) */}
-      <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
+      <Dialog open={searchOpen} onOpenChange={handleSearchOpenChange}>
         <DialogContent className="sm:max-w-xl p-0 overflow-hidden gap-0">
           <DialogHeader className="sr-only">
             <DialogTitle>Tìm kiếm nhanh dự án &amp; khách hàng</DialogTitle>
@@ -501,7 +526,10 @@ export function AppHeader() {
               type="text"
               autoFocus
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setActiveIndex(0)
+              }}
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown") {
                   e.preventDefault()
