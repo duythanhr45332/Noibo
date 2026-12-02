@@ -166,8 +166,14 @@ export function ProductiveHomeDashboard() {
   const queryClient = useQueryClient()
   const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth()
   const canQueryRealApi = isAuthenticated && !isAuthLoading
-  const { contracts, isLoading: isContractsLoading } =
-    useWorkspaceContracts({ includeDetails: true })
+  const { contracts } = useWorkspaceContracts({ includeDetails: true })
+  const metricsById = React.useMemo(() => {
+    const map = new Map<string, ReturnType<typeof calculateContractMetrics>>()
+    contracts.forEach((c) => {
+      map.set(c.id, calculateContractMetrics(c))
+    })
+    return map
+  }, [contracts])
   const { isPmRole } = useWorkspaceRole()
   const roleView = isPmRole ? "PM" : "AM"
 
@@ -221,7 +227,9 @@ export function ProductiveHomeDashboard() {
     (contract: ContractProject, scopeId: string) => {
       const scope = contract.scopeItems.find((s) => s.id === scopeId)
       if (!scope) return
-      const fm = getMilestoneFourMetrics(scope, contract)
+      const fm =
+        metricsById.get(contract.id)?.milestoneMetricsById[scopeId] ||
+        getMilestoneFourMetrics(scope, contract)
       setQuickLogTarget({
         contractId: contract.id,
         contractCode: contract.contractCode,
@@ -237,7 +245,7 @@ export function ProductiveHomeDashboard() {
       setQuickLogDate(new Date().toISOString().slice(0, 10))
       setQuickLogNote("")
     },
-    []
+    [metricsById]
   )
 
   const handleSubmitHomeQuickLog = async () => {
@@ -290,31 +298,10 @@ export function ProductiveHomeDashboard() {
   const [onlyRunningInHome, setOnlyRunningInHome] = React.useState<boolean>(true)
   const [onlyRiskContracts, setOnlyRiskContracts] = React.useState<boolean>(false)
 
-  // Mở rộng sẵn các dòng Dự án đang chạy
+  // Lưu các dòng Dự án người dùng tự đóng/mở; mặc định tự mở các dự án đang chạy (IN_PROJECT)
   const [expandedContracts, setExpandedContracts] = React.useState<
     Record<string, boolean>
-  >(() => {
-    const init: Record<string, boolean> = {}
-    contracts.forEach((c) => {
-      init[c.id] = c.phase === "IN_PROJECT"
-    })
-    return init
-  })
-
-  // Khi danh sách hợp đồng thay đổi (từ PostgreSQL), tự mở các dự án đang chạy
-  React.useEffect(() => {
-    setExpandedContracts((prev) => {
-      const next = { ...prev }
-      let changed = false
-      contracts.forEach((c) => {
-        if (next[c.id] === undefined) {
-          next[c.id] = c.phase === "IN_PROJECT"
-          changed = true
-        }
-      })
-      return changed ? next : prev
-    })
-  }, [contracts])
+  >({})
 
   // Danh sách việc nhắc riêng của AM lưu trực tiếp trong PostgreSQL (/api/v1/am-tasks)
   const amTasksQuery = useGetApiV1AmTasks({ enabled: canQueryRealApi })
@@ -335,27 +322,22 @@ export function ProductiveHomeDashboard() {
   )
 
   const [isAddingTask, setIsAddingTask] = React.useState(false)
-  const [newTaskContractId, setNewTaskContractId] = React.useState<string>(
-    contracts[0]?.id || "GENERAL"
-  )
+  const [newTaskContractId, setNewTaskContractId] = React.useState<string>("GENERAL")
   const [newTaskLabel, setNewTaskLabel] = React.useState("")
-  const [newTaskAssignee, setNewTaskAssignee] = React.useState(
-    user?.full_name || "AM"
-  )
+  const [newTaskAssignee, setNewTaskAssignee] = React.useState("")
 
-  React.useEffect(() => {
-    if (realAssigneeOptions.length > 0 && !realAssigneeOptions.some((o) => o.name === newTaskAssignee)) {
-      setNewTaskAssignee(user?.full_name || realAssigneeOptions[0].name)
-    }
-  }, [realAssigneeOptions, newTaskAssignee, user])
+  const effectiveNewTaskAssignee =
+    newTaskAssignee &&
+    (realAssigneeOptions.length === 0 ||
+      realAssigneeOptions.some((o) => o.name === newTaskAssignee))
+      ? newTaskAssignee
+      : user?.full_name || realAssigneeOptions[0]?.name || "AM"
 
-  React.useEffect(() => {
-    setNewTaskContractId((prev) => {
-      if (prev === "GENERAL") return prev
-      if (contracts.some((c) => c.id === prev)) return prev
-      return contracts[0]?.id || "GENERAL"
-    })
-  }, [contracts])
+  const effectiveNewTaskContractId =
+    newTaskContractId === "GENERAL" ||
+    contracts.some((c) => c.id === newTaskContractId)
+      ? newTaskContractId
+      : contracts[0]?.id || "GENERAL"
 
   const handleAddManualTask = async () => {
     if (!newTaskLabel.trim()) {
@@ -369,11 +351,12 @@ export function ProductiveHomeDashboard() {
     try {
       await createAmTaskMutation.mutateAsync({
         contract_id:
-          newTaskContractId !== "GENERAL" && isUuidString(newTaskContractId)
-            ? newTaskContractId
+          effectiveNewTaskContractId !== "GENERAL" &&
+          isUuidString(effectiveNewTaskContractId)
+            ? effectiveNewTaskContractId
             : null,
         label: newTaskLabel.trim(),
-        assignee_name: newTaskAssignee || user?.full_name || "AM",
+        assignee_name: effectiveNewTaskAssignee || user?.full_name || "AM",
       })
       queryClient.invalidateQueries({ queryKey: AM_TASKS_QUERY_KEY })
       setNewTaskLabel("")
@@ -409,14 +392,14 @@ export function ProductiveHomeDashboard() {
     }
   }
 
-  const toggleExpand = (contractId: string) => {
+  const toggleExpand = (contractId: string, defaultExpanded: boolean) => {
     setExpandedContracts((prev) => ({
       ...prev,
-      [contractId]: !prev[contractId],
+      [contractId]: !(prev[contractId] ?? defaultExpanded),
     }))
   }
 
-  // Tính dòng TỔNG CỘNG cho bảng Sổ cái ngân sách
+  // Tính dòng TỔNG CỘNG cho bảng Sổ cái ngân sách (dùng lại metricsById đã memoize)
   const grandTotals = React.useMemo(() => {
     let totalRevenue = 0
     let totalLimitMd = 0
@@ -427,56 +410,68 @@ export function ProductiveHomeDashboard() {
     let totalFreeSupportRealMd = 0
     let totalFreeSupportCount = 0
     let bleedingContractCount = 0
-    let totalActionableDebtVnd = 0
-    let actionableInstallmentCount = 0
+    let totalOverdueVnd = 0
+    let overdueInstallmentCount = 0
+    let totalReadyToCollectVnd = 0
+    let readyToCollectInstallmentCount = 0
 
     contracts.forEach((c) => {
-      const m = calculateContractMetrics(c)
+      const m = metricsById.get(c.id)!
       totalRevenue += m.totalContractValue
       totalLimitMd += m.totalMaxMandays
       totalTargetMd += m.effectiveTargetMandays
       totalEstMd += m.effectiveEstimateMandays
       totalRealMd += m.effectiveRealMandays
-      c.scopeItems.forEach((ms) => {
-        const fm = getMilestoneFourMetrics(ms, c)
-        if (fm.bonusSplit50Md > 0) {
-          totalBonus50Md += fm.bonusSplit50Md
-        }
-      })
+      // Chỉ tính quỹ thưởng 50/50 từ các Mốc ĐÃ FINISH có dôi dư (không tính mốc chưa hoàn thành)
+      totalBonus50Md += m.finishedMilestonesBonusMd
       totalFreeSupportRealMd += m.totalFreeSupportRealMd
       totalFreeSupportCount += m.totalFreeSupportCount
 
       if (m.isOverLimit || m.effectiveRealMandays > m.effectiveTargetMandays) {
         bleedingContractCount += 1
       }
-      if (m.actionableDebtAmount > 0) {
-        totalActionableDebtVnd += m.actionableDebtAmount
-      }
-      actionableInstallmentCount +=
-        m.readyToBillInstallments.length +
-        c.installments.filter((i) => i.paymentStatus === "OVERDUE").length
+      // Tách riêng 2 loại công nợ: 1) Quá hạn (OVERDUE) và 2) Cần đòi (READY_TO_COLLECT)
+      totalOverdueVnd += m.overdueAmount
+      overdueInstallmentCount += m.overdueCount
+      totalReadyToCollectVnd += m.readyToCollectAmount
+      readyToCollectInstallmentCount += m.readyToCollectCount
     })
 
-    const remainingMd = totalLimitMd - totalRealMd
+    const remainingMd = Number((totalLimitMd - totalRealMd).toFixed(2))
     const burnPct =
       totalLimitMd > 0 ? Math.round((totalRealMd / totalLimitMd) * 100) : 0
 
     return {
       totalRevenue,
-      totalLimitMd,
-      totalTargetMd,
-      totalEstMd,
-      totalRealMd,
+      totalLimitMd: Number(totalLimitMd.toFixed(2)),
+      totalTargetMd: Number(totalTargetMd.toFixed(2)),
+      totalEstMd: Number(totalEstMd.toFixed(2)),
+      totalRealMd: Number(totalRealMd.toFixed(2)),
       remainingMd,
       burnPct,
-      totalBonus50Md: Number(totalBonus50Md.toFixed(1)),
-      totalFreeSupportRealMd,
+      totalBonus50Md: Number(totalBonus50Md.toFixed(2)),
+      totalFreeSupportRealMd: Number(totalFreeSupportRealMd.toFixed(2)),
       totalFreeSupportCount,
       bleedingContractCount,
-      totalActionableDebtVnd,
-      actionableInstallmentCount,
+      totalOverdueVnd,
+      overdueInstallmentCount,
+      totalReadyToCollectVnd,
+      readyToCollectInstallmentCount,
     }
-  }, [contracts])
+  }, [contracts, metricsById])
+
+  const displayedHomeContracts = React.useMemo(() => {
+    if (onlyRiskContracts) {
+      return contracts.filter((c) => {
+        const m = metricsById.get(c.id)!
+        return m.isOverLimit || m.effectiveRealMandays > m.effectiveTargetMandays
+      })
+    }
+    if (onlyRunningInHome) {
+      return contracts.filter((c) => c.phase === "IN_PROJECT")
+    }
+    return contracts
+  }, [contracts, metricsById, onlyRiskContracts, onlyRunningInHome])
 
   const handleCopyProjectGoodwillEvidence = (contract: ContractProject) => {
     const freeCrs = contract.changeRequests.filter(
@@ -581,33 +576,51 @@ export function ProductiveHomeDashboard() {
             </div>
           </div>
 
-          {/* Ô 2: Cổng Thu tiền & Xuất VAT hôm nay */}
+          {/* Ô 2: Cổng Thu tiền & Xuất VAT hôm nay (Tách rõ Quá hạn vs Cần đòi) */}
           <div className="p-5 flex flex-col justify-between gap-3">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <div className="text-xs font-semibold text-amber-800">
-                  2. Đợt thanh toán cần đòi ngay
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-700">
+                2. Tài chính: Quá hạn &amp; Cần đòi
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-lg border border-red-200/80 bg-red-50/50 px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-red-700">
+                    <span>Quá hạn</span>
+                    <span className="tabular-nums">
+                      {grandTotals.overdueInstallmentCount} đợt
+                    </span>
+                  </div>
+                  <div className="text-base font-bold tabular-nums text-red-700 mt-0.5 truncate">
+                    {roleView === "PM"
+                      ? `${grandTotals.overdueInstallmentCount} đợt`
+                      : formatCompactMoney(grandTotals.totalOverdueVnd)}
+                  </div>
                 </div>
-                <div className="text-2xl font-bold tabular-nums text-slate-900 mt-1 tracking-tight">
-                  {roleView === "PM"
-                    ? `${grandTotals.actionableInstallmentCount} đợt đến hạn`
-                    : formatCompactMoney(grandTotals.totalActionableDebtVnd)}
+                <div className="rounded-lg border border-amber-200/80 bg-amber-50/50 px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-amber-800">
+                    <span>Cần đòi</span>
+                    <span className="tabular-nums">
+                      {grandTotals.readyToCollectInstallmentCount} đợt
+                    </span>
+                  </div>
+                  <div className="text-base font-bold tabular-nums text-amber-800 mt-0.5 truncate">
+                    {roleView === "PM"
+                      ? `${grandTotals.readyToCollectInstallmentCount} đợt`
+                      : formatCompactMoney(grandTotals.totalReadyToCollectVnd)}
+                  </div>
                 </div>
               </div>
-              <span className="rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-xs font-semibold tabular-nums">
-                {grandTotals.actionableInstallmentCount} đợt mở khóa
-              </span>
             </div>
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs">
               <span className="text-slate-600">
-                Mốc bàn giao đã xong hoặc quá hạn thu nợ
+                Phân tách nợ quá hạn &amp; đợt đủ điều kiện đòi
               </span>
               <button
                 type="button"
                 onClick={() => setActiveScreen("billing-vat")}
-                className="font-semibold text-primary hover:underline"
+                className="font-semibold text-primary hover:underline shrink-0"
               >
-                Mở sổ Đòi tiền & VAT →
+                Mở sổ Tài chính →
               </button>
             </div>
           </div>
@@ -680,7 +693,7 @@ export function ProductiveHomeDashboard() {
                       Thuộc Dự án
                     </label>
                     <select
-                      value={newTaskContractId}
+                      value={effectiveNewTaskContractId}
                       onChange={(e) => setNewTaskContractId(e.target.value)}
                       className="w-full h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:outline-none"
                     >
@@ -697,7 +710,7 @@ export function ProductiveHomeDashboard() {
                       Người phụ trách
                     </label>
                     <select
-                      value={newTaskAssignee}
+                      value={effectiveNewTaskAssignee}
                       onChange={(e) => setNewTaskAssignee(e.target.value)}
                       className="w-full h-8 rounded-md border border-slate-200 bg-white px-2.5 text-xs text-slate-800 focus:outline-none"
                     >
@@ -831,7 +844,7 @@ export function ProductiveHomeDashboard() {
                   )}
 
                   {contracts.map((contract) => {
-                    const m = calculateContractMetrics(contract)
+                    const m = metricsById.get(contract.id) || calculateContractMetrics(contract)
                     const tasks: Array<{
                       id: string
                       label: string
@@ -859,21 +872,25 @@ export function ProductiveHomeDashboard() {
                       })
                     }
 
-                    if (
-                      !isPmRole &&
-                      (m.readyToBillInstallments.length > 0 ||
-                        m.overdueAmount > 0)
-                    ) {
-                      const inst =
-                        m.readyToBillInstallments[0] ||
-                        contract.installments.find(
-                          (i) => i.paymentStatus === "OVERDUE"
-                        )
+                    if (!isPmRole && m.overdueCount > 0) {
+                      const overdueInst = m.overdueInstallments[0]
+                      tasks.push({
+                        id: `${contract.id}-overdue`,
+                        label: `Quá hạn thu ${overdueInst?.name.split(":")[0] || "Đợt TT"} (${formatCompactMoney(m.overdueAmount)})`,
+                        statusLabel: "Quá hạn",
+                        statusClass: "bg-red-50 text-red-700 border border-red-200/80 font-semibold",
+                        assignee: contract.amOwner || user?.full_name || "AM",
+                        onClick: () => setActiveScreen("billing-vat"),
+                      })
+                    }
+
+                    if (!isPmRole && m.readyToCollectCount > 0) {
+                      const readyInst = m.readyToCollectInstallments[0]
                       tasks.push({
                         id: `${contract.id}-bill`,
-                        label: `Đòi tiền ${inst?.name.split(":")[0] || "Đợt TT"} (${formatCompactMoney(inst?.amount || m.overdueAmount)})`,
-                        statusLabel: "Thu tiền",
-                        statusClass: "bg-amber-50 text-amber-800 border border-amber-200/70",
+                        label: `Cần đòi ${readyInst?.name.split(":")[0] || "Đợt TT"} (${formatCompactMoney(m.readyToCollectAmount)})`,
+                        statusLabel: "Cần đòi",
+                        statusClass: "bg-amber-50 text-amber-800 border border-amber-200/70 font-semibold",
                         assignee: contract.amOwner || user?.full_name || "AM",
                         onClick: () => setActiveScreen("billing-vat"),
                       })
@@ -1237,23 +1254,16 @@ export function ProductiveHomeDashboard() {
               </thead>
 
               <tbody className="text-sm divide-y divide-slate-100">
-                {(onlyRiskContracts
-                  ? contracts.filter((c) => {
-                      const m = calculateContractMetrics(c)
-                      return (
-                        m.isOverLimit ||
-                        m.effectiveRealMandays > m.effectiveTargetMandays
-                      )
-                    })
-                  : onlyRunningInHome
-                    ? contracts.filter((c) => c.phase === "IN_PROJECT")
-                    : contracts
-                ).map((contract) => {
-                  const m = calculateContractMetrics(contract)
-                  const isExpanded = Boolean(expandedContracts[contract.id])
+                {displayedHomeContracts.map((contract) => {
+                  const m = metricsById.get(contract.id) || calculateContractMetrics(contract)
+                  const defaultExpanded = contract.phase === "IN_PROJECT"
+                  const isExpanded =
+                    expandedContracts[contract.id] ?? defaultExpanded
                   const visibleMilestones = onlyRunningInHome
                     ? contract.scopeItems.filter((ms) => {
-                        const fm = getMilestoneFourMetrics(ms, contract)
+                        const fm =
+                          m.milestoneMetricsById[ms.id] ||
+                          getMilestoneFourMetrics(ms, contract)
                         return !fm.isFinished || fm.isOverLimit
                       })
                     : contract.scopeItems
@@ -1268,7 +1278,7 @@ export function ProductiveHomeDashboard() {
                           <div className="flex items-center gap-2.5">
                             <button
                               type="button"
-                              onClick={() => toggleExpand(contract.id)}
+                              onClick={() => toggleExpand(contract.id, defaultExpanded)}
                               className="p-1 rounded hover:bg-slate-200 text-slate-500"
                               title="Bung/thu gọn các Mốc bàn giao"
                             >
@@ -1382,7 +1392,9 @@ export function ProductiveHomeDashboard() {
                       {/* CÁC DÒNG CON THỤT LỀ: TỪNG MỐC BÀN GIAO ĐANG CHẠY */}
                       {isExpanded &&
                         visibleMilestones.map((ms) => {
-                          const fm = getMilestoneFourMetrics(ms, contract)
+                          const fm =
+                            m.milestoneMetricsById[ms.id] ||
+                            getMilestoneFourMetrics(ms, contract)
                           const burnPct =
                             fm.limitMandays > 0
                               ? Math.round(

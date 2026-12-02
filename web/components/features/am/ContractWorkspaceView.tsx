@@ -96,12 +96,14 @@ import {
   calculateContractMetrics,
   ChangeRequestItem,
   ChangeRequestType,
+  classifyInstallmentCollectionStatus,
   ContractProject,
   evaluateKickoffChecklist,
   FREE_SUPPORT_MAX_MD_PER_MILESTONE,
   getEffectiveMandayRate,
   getMilestoneFourMetrics,
   getMilestoneFreeSupportUsedMd,
+  getTodayLocalDateStr,
   PaymentInstallment,
   PreKickoffChecklist,
   ProjectDocCategory,
@@ -1630,7 +1632,9 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
 
                             <tbody className="divide-y divide-slate-100 text-sm">
                               {contract.scopeItems.map((scopeItem, idx) => {
-                                const four = getMilestoneFourMetrics(scopeItem, contract)
+                                const four =
+                                  metrics.milestoneMetricsById[scopeItem.id] ||
+                                  getMilestoneFourMetrics(scopeItem, contract)
                                 const picName = scopeItem.ownerPic || contract.pmOwner
 
                                 const isFinished = four.isFinished
@@ -2438,9 +2442,13 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     {/* TAB 3: LỘ TRÌNH THANH TOÁN & VAT CỦA RIÊNG DỰ ÁN                  */}
                     {/* ================================================================= */}
                     {activeTab === "billing" && !isPmRole && (() => {
-                      const collectedAmount = contract.installments
-                        .filter((i) => i.paymentStatus === "PAID")
-                        .reduce((sum, i) => sum + Number(i.amount || 0), 0)
+                      const collectedAmount = metrics.totalPaidAmount
+                      const todayStr = getTodayLocalDateStr()
+                      const finishedScopeIdSet = new Set(
+                        contract.scopeItems
+                          .filter((s) => s.isAccepted || s.status === "COMPLETED")
+                          .map((s) => s.id)
+                      )
                       return (
                         <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
                           <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-4">
@@ -2454,19 +2462,34 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   {paidInstallmentCount}/{contract.installments.length} đợt đã thu
                                 </span>
                               </div>
-                              <p className="text-xs text-blue-100/90 mt-1">
-                                Tổng giá trị HĐ (gồm VAT {contract.vatRatePercent ?? 0}%):{" "}
-                                <strong className="text-white tabular-nums">
-                                  {formatMoney(metrics.totalContractValue)}
-                                </strong>{" "}
-                                • Đã thu:{" "}
-                                <strong className="text-emerald-300 tabular-nums">
-                                  {formatMoney(collectedAmount)}
-                                </strong>{" "}
-                                • Còn lại:{" "}
-                                <strong className="text-amber-200 tabular-nums">
-                                  {formatMoney(Math.max(0, metrics.totalContractValue - collectedAmount))}
-                                </strong>
+                              <p className="text-xs text-blue-100/90 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span>
+                                  Tổng giá trị HĐ (gồm VAT {contract.vatRatePercent ?? 0}%):{" "}
+                                  <strong className="text-white tabular-nums">
+                                    {formatMoney(metrics.totalContractValue)}
+                                  </strong>
+                                </span>
+                                <span>•</span>
+                                <span>
+                                  Đã thu:{" "}
+                                  <strong className="text-emerald-300 tabular-nums">
+                                    {formatMoney(collectedAmount)}
+                                  </strong>
+                                </span>
+                                <span>•</span>
+                                <span>
+                                  Quá hạn ({metrics.overdueCount}):{" "}
+                                  <strong className="text-rose-300 tabular-nums">
+                                    {formatMoney(metrics.overdueAmount)}
+                                  </strong>
+                                </span>
+                                <span>•</span>
+                                <span>
+                                  Cần đòi ({metrics.readyToCollectCount}):{" "}
+                                  <strong className="text-amber-300 tabular-nums">
+                                    {formatMoney(metrics.readyToCollectAmount)}
+                                  </strong>
+                                </span>
                               </p>
                             </div>
 
@@ -2521,8 +2544,21 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   </tr>
                                 ) : (
                                   contract.installments.map((inst) => {
-                                    const isPaid = inst.paymentStatus === "PAID"
-                                    const isOverdue = inst.paymentStatus === "OVERDUE"
+                                    const linkedIds =
+                                      inst.linkedMilestoneIds && inst.linkedMilestoneIds.length > 0
+                                        ? inst.linkedMilestoneIds
+                                        : inst.linkedMilestoneId
+                                          ? [inst.linkedMilestoneId]
+                                          : []
+                                    const allLinkedDone =
+                                      linkedIds.length > 0 &&
+                                      linkedIds.every((id) => finishedScopeIdSet.has(id))
+                                    const collectionStatus = classifyInstallmentCollectionStatus(
+                                      inst,
+                                      allLinkedDone,
+                                      todayStr
+                                    )
+                                    const isPaid = collectionStatus === "PAID"
                                     const hasFullVat =
                                       inst.vatInvoiceStatus === "ISSUED" &&
                                       Boolean(inst.vatInvoiceNumber?.trim())
@@ -2586,18 +2622,22 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                           )}
                                         </td>
                                         <td className="py-3.5 px-3">
-                                          {isPaid ? (
+                                          {collectionStatus === "PAID" ? (
                                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-0.5 text-xs font-semibold">
                                               <IconCheck className="size-3.5" />
                                               Đã thu {inst.paidDate ? `(${formatDateVi(inst.paidDate)})` : ""}
                                             </span>
-                                          ) : isOverdue ? (
+                                          ) : collectionStatus === "OVERDUE" ? (
                                             <span className="inline-flex items-center rounded-md bg-red-50 text-red-700 border border-red-200 px-2.5 py-0.5 text-xs font-semibold">
-                                              Quá hạn thu
+                                              Quá hạn
+                                            </span>
+                                          ) : collectionStatus === "READY_TO_COLLECT" ? (
+                                            <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 text-xs font-semibold">
+                                              Cần đòi
                                             </span>
                                           ) : (
-                                            <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 text-xs font-medium">
-                                              Chờ thanh toán
+                                            <span className="inline-flex items-center rounded-md bg-slate-100 text-slate-600 px-2.5 py-0.5 text-xs font-medium">
+                                              Chờ nghiệm thu
                                             </span>
                                           )}
                                         </td>

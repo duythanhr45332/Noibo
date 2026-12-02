@@ -111,12 +111,20 @@ export function AmTaskDashboardView() {
     return Array.from(set)
   }, [contracts])
 
+  const metricsById = React.useMemo(() => {
+    const map = new Map<string, ReturnType<typeof calculateContractMetrics>>()
+    contracts.forEach((c) => {
+      map.set(c.id, calculateContractMetrics(c))
+    })
+    return map
+  }, [contracts])
+
   // Tổng hợp tất cả việc cần làm của AM thành 1 danh sách Inbox duy nhất, gọn gàng
   const allActionItems = React.useMemo<AmActionItem[]>(() => {
     const items: AmActionItem[] = []
 
     contracts.forEach((c) => {
-      const m = calculateContractMetrics(c)
+      const m = metricsById.get(c.id)!
 
       // 1. Quá hạn check Manday định kỳ (3-5 ngày chưa log)
       if (m.isCheckInOverdue) {
@@ -136,36 +144,38 @@ export function AmTaskDashboardView() {
         })
       }
 
-      // 2. Đợt thanh toán cần đòi nợ (Quá hạn hoặc Mốc liên kết đã Finish)
-      if (m.overdueAmount > 0 || m.readyToBillInstallments.length > 0) {
-        const targetInst =
-          m.readyToBillInstallments[0] ||
-          c.installments.find((i) => i.paymentStatus === "OVERDUE") ||
-          c.installments.find((i) => i.paymentStatus !== "PAID")
-
+      // 2A. Đợt thanh toán QUÁ HẠN (Tách riêng khỏi Cần đòi)
+      if (m.overdueCount > 0) {
+        const overdueInst = m.overdueInstallments[0]
         const amountDisplay =
-          roleView === "PM"
-            ? ""
-            : ` (${formatMoney(targetInst?.amount || m.actionableDebtAmount)})`
-
+          roleView === "PM" ? "" : ` (${formatMoney(m.overdueAmount)})`
         items.push({
-          id: `payment-${c.id}`,
+          id: `payment-overdue-${c.id}`,
           category: "PAYMENT",
-          priority: m.overdueAmount > 0 ? "HIGH" : "MEDIUM",
-          badgeLabel:
-            m.readyToBillInstallments.length > 0
-              ? "Mốc đã xong • Đòi tiền"
-              : "Quá hạn thanh toán",
-          badgeClass:
-            m.overdueAmount > 0
-              ? "bg-red-50 text-red-700 border-red-200"
-              : "bg-emerald-50 text-emerald-800 border-emerald-300",
+          priority: "HIGH",
+          badgeLabel: "Quá hạn",
+          badgeClass: "bg-red-50 text-red-700 border-red-200",
           contract: c,
-          title: `Đòi tiền ${targetInst?.name || "đợt hợp đồng"}${amountDisplay}`,
-          subtitle:
-            m.readyToBillInstallments.length > 0
-              ? `Mốc bàn giao liên kết đã Finish → Cần gửi Đề nghị thanh toán & xuất VAT`
-              : `Khách hàng đang quá hạn thanh toán • Đầu mối KT: ${c.customerName}`,
+          title: `Quá hạn thu ${overdueInst?.name || "đợt hợp đồng"}${amountDisplay}`,
+          subtitle: `Có ${m.overdueCount} đợt đã quá hạn thanh toán • Đầu mối KT: ${c.customerName}`,
+          primaryActionType: "OPEN_CONTRACT",
+        })
+      }
+
+      // 2B. Đợt thanh toán CẦN ĐÒI (Chưa quá hạn, mốc liên kết đã Finish hoặc đang INVOICED)
+      if (m.readyToCollectCount > 0) {
+        const readyInst = m.readyToCollectInstallments[0]
+        const amountDisplay =
+          roleView === "PM" ? "" : ` (${formatMoney(m.readyToCollectAmount)})`
+        items.push({
+          id: `payment-collect-${c.id}`,
+          category: "PAYMENT",
+          priority: "MEDIUM",
+          badgeLabel: "Cần đòi",
+          badgeClass: "bg-amber-50 text-amber-800 border-amber-300",
+          contract: c,
+          title: `Cần đòi ${readyInst?.name || "đợt hợp đồng"}${amountDisplay}`,
+          subtitle: `Có ${m.readyToCollectCount} đợt đủ điều kiện thu → Cần gửi Đề nghị thanh toán & xuất VAT`,
           primaryActionType: "OPEN_CONTRACT",
         })
       }
@@ -217,7 +227,7 @@ export function AmTaskDashboardView() {
     })
 
     return items
-  }, [contracts, roleView, formatMoney])
+  }, [contracts, metricsById, roleView, formatMoney])
 
   const filteredItems = React.useMemo(() => {
     return allActionItems.filter((item) => {
@@ -399,7 +409,7 @@ export function AmTaskDashboardView() {
           },
           {
             id: "PAYMENT" as InboxCategory,
-            label: "Cần đòi tiền / Xuất VAT",
+            label: "Quá hạn & Cần đòi tiền",
             count: counts.PAYMENT,
             icon: IconReceipt2,
             activeClass: "border-emerald-400 bg-emerald-50/50",
@@ -473,7 +483,7 @@ export function AmTaskDashboardView() {
           <div className="divide-y">
             {filteredItems.map((item) => {
               const { contract } = item
-              const m = calculateContractMetrics(contract)
+              const m = metricsById.get(contract.id) || calculateContractMetrics(contract)
 
               return (
                 <div

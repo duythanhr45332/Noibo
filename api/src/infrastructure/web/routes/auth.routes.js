@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const authController = require('../controllers/auth.controller');
 const authMiddleware = require('../middlewares/auth.middleware');
+const { authorizeRoles } = require('../middlewares/role.middleware');
+const { ROLES } = require('../../../domain/constants/roles');
 const {
   loginRateLimiter,
   refreshRateLimiter,
@@ -145,6 +147,7 @@ router.post('/refresh', refreshRateLimiter, authController.refresh);
 router.put(
   '/change-password',
   authMiddleware,
+  authorizeRoles(ROLES.ADMIN),
   changePasswordRateLimiter,
   authController.changePassword
 );

@@ -141,6 +141,14 @@ export function AmExpensesView() {
     [contracts, effectiveExpContractId]
   )
 
+  const metricsById = React.useMemo(() => {
+    const map = new Map<string, ReturnType<typeof calculateContractMetrics>>()
+    contracts.forEach((c) => {
+      map.set(c.id, calculateContractMetrics(c))
+    })
+    return map
+  }, [contracts])
+
   const filteredContracts = React.useMemo(() => {
     return contracts.filter((c) => {
       if (projectFilter !== "ALL" && c.id !== projectFilter) return false
@@ -469,7 +477,7 @@ export function AmExpensesView() {
 
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredContracts.map((contract) => {
-                const m = calculateContractMetrics(contract)
+                const m = metricsById.get(contract.id) || calculateContractMetrics(contract)
                 const isDeficit = m.amReimburseNeededVnd > 0
 
                 return (

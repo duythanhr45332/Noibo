@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const HttpStatus = require('../../utils/http-status');
 const ApiError = require('../../utils/api-error');
+const { ROLES } = require('../../domain/constants/roles');
 
 class ChangePassword {
     constructor({ userRepository, auditLogRepository, logger }) {
@@ -23,6 +24,14 @@ class ChangePassword {
             const user = await this.userRepository.findById(user_id);
             if (!user) {
                 throw new ApiError(HttpStatus.NOT_FOUND, 'Không tìm thấy tài khoản người dùng');
+            }
+
+            if (user.role !== ROLES.ADMIN) {
+                throw new ApiError(
+                    HttpStatus.FORBIDDEN,
+                    'Chỉ tài khoản ADMIN mới có quyền đổi mật khẩu',
+                    'role'
+                );
             }
 
             // Verify old password

@@ -305,6 +305,75 @@ export interface ContractProject {
   // Chi phí tạm ứng & công tác phí của AM (Taxi, Ship, Tiếp khách... - Độc lập với Quỹ Credit, dùng để Kế toán đối soát hoàn ứng)
   amAdvanceAmountVnd?: number // Số tiền công ty cấp tạm ứng trước cho AM (VD: 2.000.000đ)
   amExpenses?: AmExpenseItem[] // Danh sách các khoản AM đã thực chi
+
+  // Metadata tổng hợp từ API summary (includeDetails: false) giúp bảng danh sách hiển thị đúng số mốc & đèn sức khỏe
+  summaryScopeCount?: number
+  summaryAcceptedScopeCount?: number
+  summaryOverLimitScopeCount?: number
+  summaryOverTargetScopeCount?: number
+  summaryDelayedScopeCount?: number
+  summaryOverdueInstallmentCount?: number
+  summaryPendingCrCount?: number
+}
+
+function roundMandays2(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+export type InstallmentCollectionCategory =
+  | "PAID"
+  | "OVERDUE"
+  | "READY_TO_COLLECT"
+  | "PENDING"
+
+export function getTodayLocalDateStr(now: Date = new Date()): string {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, "0")
+  const d = String(now.getDate()).padStart(2, "0")
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Xác định Đợt thanh toán có đang Quá hạn hay không (đồng bộ quy tắc due_date < CURRENT_DATE của Backend).
+ */
+export function isInstallmentOverdue(
+  inst: Pick<PaymentInstallment, "paymentStatus" | "dueDate">,
+  todayDateStr: string = getTodayLocalDateStr()
+): boolean {
+  if (inst.paymentStatus === "PAID") return false
+  if (inst.paymentStatus === "OVERDUE") return true
+  const due = inst.dueDate?.trim()
+  return Boolean(due && /^\d{4}-\d{2}-\d{2}$/.test(due) && due < todayDateStr)
+}
+
+/**
+ * Phân loại Đợt thanh toán thành 4 nhóm loại trừ nhau hoàn toàn:
+ * - PAID: Đã thu tiền
+ * - OVERDUE: Quá hạn (chưa thu + quá hạn thanh toán)
+ * - READY_TO_COLLECT: Cần đòi (chưa thu, CHƯA quá hạn, đã xuất đòi tiền INVOICED hoặc đã xong toàn bộ mốc liên kết)
+ * - PENDING: Chờ nghiệm thu mốc (chưa đủ điều kiện đòi & chưa quá hạn)
+ */
+export function classifyInstallmentCollectionStatus(
+  inst: Pick<PaymentInstallment, "paymentStatus" | "dueDate">,
+  allLinkedMilestonesFinished: boolean,
+  todayDateStr: string = getTodayLocalDateStr()
+): InstallmentCollectionCategory {
+  if (inst.paymentStatus === "PAID") return "PAID"
+  if (isInstallmentOverdue(inst, todayDateStr)) return "OVERDUE"
+  if (inst.paymentStatus === "INVOICED" || allLinkedMilestonesFinished) {
+    return "READY_TO_COLLECT"
+  }
+  return "PENDING"
+}
+
+export interface MilestoneMetricsContext {
+  totalEst: number
+  contractTotalLimit: number
+  dynamicMandayRate: number
+  bonusSplitRatio: number
+  allInstallmentsPaid: boolean
+  linkedInstallmentsByScopeId: Map<string, PaymentInstallment[]>
+  freeSupportMdByScopeId: Map<string, number>
 }
 
 /**
@@ -338,7 +407,10 @@ export function getMilestoneFreeSupportUsedMd(
  * Tính Đơn giá 1 Manday động theo từng dự án (không cố định):
  * Đơn giá 1 MD = floor(Tổng Credit Y / Tổng Limit MD của dự án).
  */
-export function getEffectiveMandayRate(contract: ContractProject): number {
+export function getEffectiveMandayRate(
+  contract: ContractProject,
+  precomputedScopeLimits?: number
+): number {
   const baseVal = Number(contract.baseContractValue || 0)
   const riskPct = Math.min(100, Math.max(0, Number(contract.riskReservePercent || 0)))
   const riskReserveAmount = Math.round((baseVal * riskPct) / 100)
@@ -354,10 +426,13 @@ export function getEffectiveMandayRate(contract: ContractProject): number {
   )
   const totalCreditY = baseCreditY + upsellCreditY
 
-  const sumScopeLimits = (contract.scopeItems || []).reduce(
-    (sum, s) => sum + Number(s.limitMandays ?? 0),
-    0
-  )
+  const sumScopeLimits =
+    precomputedScopeLimits !== undefined
+      ? precomputedScopeLimits
+      : (contract.scopeItems || []).reduce(
+          (sum, s) => sum + Number(s.limitMandays ?? 0),
+          0
+        )
   const effectiveLimit =
     sumScopeLimits > 0
       ? sumScopeLimits
@@ -370,15 +445,93 @@ export function getEffectiveMandayRate(contract: ContractProject): number {
   return Math.max(0, Number(contract.standardMandayRate || 0))
 }
 
+/**
+ * Chuẩn bị ngữ cảnh tính toán dùng chung 1 lần cho toàn bộ các Mốc của 1 Hợp đồng (O(M + I + C))
+ * giúp getMilestoneFourMetrics chạy O(1) mỗi Mốc thay vì O(M^2).
+ */
+export function buildMilestoneMetricsContext(
+  contract: ContractProject
+): MilestoneMetricsContext {
+  let sumEst = 0
+  let sumScopeLimits = 0
+  for (const s of contract.scopeItems || []) {
+    sumEst += Number(s.estimatedMandays || 0)
+    sumScopeLimits += Number(s.limitMandays ?? 0)
+  }
+
+  const totalEst = Math.max(1, sumEst)
+  const contractTotalLimit =
+    Number(contract.initialMaxMandays || 0) + Number(contract.upsellAddedMandays || 0)
+  const dynamicMandayRate = getEffectiveMandayRate(contract, sumScopeLimits)
+  const splitPct = Math.min(
+    100,
+    Math.max(0, Number(contract.kpiBonusSplitPercent ?? 50))
+  )
+  const bonusSplitRatio = splitPct / 100
+
+  const installments = contract.installments || []
+  const linkedInstallmentsByScopeId = new Map<string, PaymentInstallment[]>()
+  let allInstallmentsPaid = installments.length > 0
+  for (const inst of installments) {
+    if (inst.paymentStatus !== "PAID") {
+      allInstallmentsPaid = false
+    }
+    const ids =
+      inst.linkedMilestoneIds && inst.linkedMilestoneIds.length > 0
+        ? inst.linkedMilestoneIds
+        : inst.linkedMilestoneId
+          ? [inst.linkedMilestoneId]
+          : []
+    for (const msId of ids) {
+      const bucket = linkedInstallmentsByScopeId.get(msId)
+      if (bucket) {
+        bucket.push(inst)
+      } else {
+        linkedInstallmentsByScopeId.set(msId, [inst])
+      }
+    }
+  }
+
+  const freeSupportMdByScopeId = new Map<string, number>()
+  for (const cr of contract.changeRequests || []) {
+    if (
+      cr.milestoneId &&
+      (cr.crType === "FREE_SUPPORT" || cr.status === "APPROVED_FREE_GOODWILL") &&
+      cr.status !== "REJECTED"
+    ) {
+      const prev = freeSupportMdByScopeId.get(cr.milestoneId) || 0
+      freeSupportMdByScopeId.set(
+        cr.milestoneId,
+        roundMandays2(prev + Number(cr.devMandays ?? cr.pmEstimatedMandays ?? 0))
+      )
+    }
+  }
+
+  return {
+    totalEst,
+    contractTotalLimit,
+    dynamicMandayRate,
+    bonusSplitRatio,
+    allInstallmentsPaid,
+    linkedInstallmentsByScopeId,
+    freeSupportMdByScopeId,
+  }
+}
+
 export function getMilestoneFourMetrics(
   item: ScopeItem,
-  contract: ContractProject
+  contract: ContractProject,
+  precomputedCtx?: MilestoneMetricsContext
 ) {
-  const totalEst = Math.max(
-    1,
-    contract.scopeItems.reduce((s, i) => s + Number(i.estimatedMandays || 0), 0)
-  )
-  const contractTotalLimit = contract.initialMaxMandays + contract.upsellAddedMandays
+  const totalEst =
+    precomputedCtx?.totalEst ??
+    Math.max(
+      1,
+      contract.scopeItems.reduce((s, i) => s + Number(i.estimatedMandays || 0), 0)
+    )
+  const contractTotalLimit =
+    precomputedCtx?.contractTotalLimit ??
+    contract.initialMaxMandays + contract.upsellAddedMandays
 
   // 1. Limit (Hạn mức công ty cấp cho Mốc)
   const limitMandays =
@@ -411,44 +564,60 @@ export function getMilestoneFourMetrics(
   const supportMandays =
     item.supportMandays !== undefined
       ? Number(item.supportMandays)
-      : getMilestoneFreeSupportUsedMd(contract, item.id)
+      : precomputedCtx
+        ? precomputedCtx.freeSupportMdByScopeId.get(item.id) || 0
+        : getMilestoneFreeSupportUsedMd(contract, item.id)
 
-  // Số dư tín dụng còn lại so với Limit (In/Out Account Balance)
-  const balanceVsLimitMandays = limitMandays - realMandays
-  const balanceVsTargetMandays = targetMandays - realMandays
+  // Số dư tín dụng còn lại so với Limit / Target (làm tròn 2 chữ số thập phân đồng bộ Backend)
+  const balanceVsLimitMandays = roundMandays2(limitMandays - realMandays)
+  const balanceVsTargetMandays = roundMandays2(targetMandays - realMandays)
 
   const isOverLimit = realMandays > limitMandays
   const isOverTarget = realMandays > targetMandays
   const isFinished = item.status === "COMPLETED" || item.isAccepted
 
   // Khi Mốc hoàn thành (hoặc tạm tính), nếu Real < Limit -> Dôi dư:
-  // 50% giữ lại bù rủi ro cho các mốc sau, 50% chia thưởng (Lead/PM, Dev, Sale/AM)
-  const dynamicMandayRate = getEffectiveMandayRate(contract)
-  const surplusMandays = limitMandays - realMandays
-  const surplusValueVnd = surplusMandays * dynamicMandayRate
+  // Chia theo kpiBonusSplitPercent (mặc định 50/50) và làm tròn 2 chữ số thập phân khớp Backend
+  const dynamicMandayRate =
+    precomputedCtx?.dynamicMandayRate ?? getEffectiveMandayRate(contract)
+  const bonusSplitRatio =
+    precomputedCtx?.bonusSplitRatio ??
+    Math.min(100, Math.max(0, Number(contract.kpiBonusSplitPercent ?? 50))) / 100
+
+  const surplusMandays = balanceVsLimitMandays
+  const surplusValueVnd = Math.round(surplusMandays * dynamicMandayRate)
   const bonusSplit50Md =
-    surplusMandays > 0 ? Math.round(surplusMandays * 0.5 * 10) / 10 : 0
+    surplusMandays > 0 ? roundMandays2(surplusMandays * bonusSplitRatio) : 0
   const riskReserve50Md =
-    surplusMandays > 0
-      ? Math.round((surplusMandays - bonusSplit50Md) * 10) / 10
-      : 0
-  const riskBuffer50Vnd = surplusValueVnd > 0 ? Math.round(surplusValueVnd * 0.5) : 0
+    surplusMandays > 0 ? roundMandays2(surplusMandays - bonusSplit50Md) : 0
+  const computedBonusVnd =
+    surplusMandays > 0 ? Math.round(bonusSplit50Md * dynamicMandayRate) : 0
   const teamBonus50Vnd =
-    surplusValueVnd > 0 ? surplusValueVnd - riskBuffer50Vnd : 0
+    item.bonusPayoutStatus === "DISBURSED" &&
+    item.bonusPaidAmountVnd !== undefined &&
+    item.bonusPaidAmountVnd > 0
+      ? Math.round(item.bonusPaidAmountVnd)
+      : computedBonusVnd
+  const riskBuffer50Vnd =
+    surplusMandays > 0 ? Math.round(riskReserve50Md * dynamicMandayRate) : 0
 
   // Tìm các Đợt thanh toán gắn với Mốc này (hỗ trợ cả 1-1, 1-N, N-1)
-  const linkedInstallments = contract.installments.filter(
-    (inst) =>
-      inst.linkedMilestoneId === item.id ||
-      (inst.linkedMilestoneIds && inst.linkedMilestoneIds.includes(item.id))
-  )
+  const linkedInstallments = precomputedCtx
+    ? precomputedCtx.linkedInstallmentsByScopeId.get(item.id) || []
+    : contract.installments.filter(
+        (inst) =>
+          inst.linkedMilestoneId === item.id ||
+          (inst.linkedMilestoneIds && inst.linkedMilestoneIds.includes(item.id))
+      )
   const isLinkedPaymentPaid =
     linkedInstallments.length > 0
       ? linkedInstallments.every((inst) => inst.paymentStatus === "PAID")
-      : contract.installments.length > 0 &&
-        contract.installments.every((inst) => inst.paymentStatus === "PAID")
+      : precomputedCtx
+        ? precomputedCtx.allInstallmentsPaid
+        : contract.installments.length > 0 &&
+          contract.installments.every((inst) => inst.paymentStatus === "PAID")
 
-  // Cách B: Mở khóa 50% thưởng khi Mốc đã Finish VÀ Đợt liên kết đã PAID; kế toán xác nhận Thực chi (DISBURSED)
+  // Cách B: Mở khóa thưởng khi Mốc đã Finish VÀ Đợt liên kết đã PAID; kế toán xác nhận Thực chi (DISBURSED)
   const bonusUnlockStatus:
     | "OVER_LIMIT"
     | "IN_PROGRESS"
@@ -488,10 +657,10 @@ export function getMilestoneFourMetrics(
     linkedInstallments,
     isLinkedPaymentPaid,
     bonusUnlockStatus,
-    limitValueVnd: limitMandays * dynamicMandayRate,
-    targetValueVnd: targetMandays * dynamicMandayRate,
-    estimateValueVnd: estimateMandays * dynamicMandayRate,
-    realValueVnd: realMandays * dynamicMandayRate,
+    limitValueVnd: Math.round(limitMandays * dynamicMandayRate),
+    targetValueVnd: Math.round(targetMandays * dynamicMandayRate),
+    estimateValueVnd: Math.round(estimateMandays * dynamicMandayRate),
+    realValueVnd: Math.round(realMandays * dynamicMandayRate),
   }
 }
 
@@ -621,58 +790,77 @@ export function calculateTaxBreakdownFromItems(
  */
 export function calculateContractMetrics(contract: ContractProject) {
   const totalContractValue = contract.baseContractValue + contract.approvedUpsellValue
-  const riskReserveAmount = Math.round(
-    (contract.baseContractValue * contract.riskReservePercent) / 100
-  )
+  const riskPct = Math.min(100, Math.max(0, Number(contract.riskReservePercent || 0)))
+  const riskReserveAmount = Math.round((contract.baseContractValue * riskPct) / 100)
   const baseInternalCreditVnd = Math.max(
     0,
     contract.baseContractValue -
       (contract.fixedCostAllocation + contract.salesCommissionAmount + riskReserveAmount)
   )
-  const effectiveMandayRate = getEffectiveMandayRate(contract)
+  const milestoneCtx = buildMilestoneMetricsContext(contract)
+  const effectiveMandayRate = milestoneCtx.dynamicMandayRate
   const upsellInternalCreditVnd = Math.round(
-    contract.approvedUpsellValue *
-      (1 - Math.min(100, Math.max(0, Number(contract.riskReservePercent || 0))) / 100)
+    contract.approvedUpsellValue * (1 - riskPct / 100)
   )
   const totalInternalCreditVnd = baseInternalCreditVnd + upsellInternalCreditVnd
 
-  // Tổng hợp 4 chỉ số từ các Mốc bàn giao (hoặc cấp dự án)
-  const milestoneMetricsList = contract.scopeItems.map((item) =>
-    getMilestoneFourMetrics(item, contract)
-  )
+  // Tổng hợp 4 chỉ số từ các Mốc bàn giao trong O(M) dùng chung milestoneCtx
+  const milestoneMetricsList: Array<ReturnType<typeof getMilestoneFourMetrics>> = []
+  const milestoneMetricsById: Record<string, ReturnType<typeof getMilestoneFourMetrics>> = {}
+  const scopeFinishedMap = new Map<string, boolean>()
 
-  const sumMilestoneLimit = milestoneMetricsList.reduce(
-    (s, m) => s + m.limitMandays,
-    0
-  )
-  const sumMilestoneTarget = milestoneMetricsList.reduce(
-    (s, m) => s + m.targetMandays,
-    0
-  )
-  const sumMilestoneEstimate = milestoneMetricsList.reduce(
-    (s, m) => s + m.estimateMandays,
-    0
-  )
-  const sumMilestoneReal = milestoneMetricsList.reduce(
-    (s, m) => s + m.realMandays,
-    0
-  )
+  let sumMilestoneLimit = 0
+  let sumMilestoneTarget = 0
+  let sumMilestoneEstimate = 0
+  let sumMilestoneReal = 0
+  let hasAnyActualMandaysField = false
+  let acceptedScopeCountFromItems = 0
+  const delayedScopeItems: ScopeItem[] = []
+  const overLimitMilestones: Array<ReturnType<typeof getMilestoneFourMetrics>> = []
+  const overTargetMilestones: Array<ReturnType<typeof getMilestoneFourMetrics>> = []
 
-  const totalMaxMandays =
+  for (const item of contract.scopeItems) {
+    const mm = getMilestoneFourMetrics(item, contract, milestoneCtx)
+    milestoneMetricsList.push(mm)
+    milestoneMetricsById[item.id] = mm
+
+    sumMilestoneLimit += mm.limitMandays
+    sumMilestoneTarget += mm.targetMandays
+    sumMilestoneEstimate += mm.estimateMandays
+    sumMilestoneReal += mm.realMandays
+    if (item.actualMandays !== undefined) hasAnyActualMandaysField = true
+
+    const isDone = Boolean(item.isAccepted || item.status === "COMPLETED")
+    scopeFinishedMap.set(item.id, isDone)
+    if (isDone) acceptedScopeCountFromItems++
+    if (item.status === "DELAYED") delayedScopeItems.push(item)
+    if (mm.isOverLimit) overLimitMilestones.push(mm)
+    if (mm.isOverTarget) overTargetMilestones.push(mm)
+  }
+
+  const totalMaxMandays = roundMandays2(
     sumMilestoneLimit > 0
       ? sumMilestoneLimit
       : contract.initialMaxMandays + contract.upsellAddedMandays
-  const effectiveTargetMandays =
+  )
+  const effectiveTargetMandays = roundMandays2(
     sumMilestoneTarget > 0 ? sumMilestoneTarget : contract.amTargetMandays
-  const effectiveEstimateMandays =
+  )
+  const effectiveEstimateMandays = roundMandays2(
     sumMilestoneEstimate > 0 ? sumMilestoneEstimate : contract.pmEstimatedMandays
-  const effectiveRealMandays =
-    sumMilestoneReal > 0 || contract.scopeItems.some((s) => s.actualMandays !== undefined)
+  )
+  const effectiveRealMandays = roundMandays2(
+    sumMilestoneReal > 0 || hasAnyActualMandaysField
       ? sumMilestoneReal
       : contract.actualConsumedMandays
+  )
 
-  const amBufferMandays = Math.max(0, totalMaxMandays - effectiveTargetMandays)
-  const remainingCreditMandays = totalMaxMandays - effectiveRealMandays
+  const amBufferMandays = roundMandays2(
+    Math.max(0, totalMaxMandays - effectiveTargetMandays)
+  )
+  const remainingCreditMandays = roundMandays2(
+    totalMaxMandays - effectiveRealMandays
+  )
 
   const burnVsTargetPercent =
     effectiveTargetMandays > 0
@@ -683,29 +871,64 @@ export function calculateContractMetrics(contract: ContractProject) {
       ? Math.round((effectiveRealMandays / totalMaxMandays) * 100)
       : 0
 
-  // Tiến độ hoàn thành các Mốc bàn giao (Finish Milestone)
-  const totalScopeCount = contract.scopeItems.length
-  const acceptedScopeCount = contract.scopeItems.filter(
-    (item) => item.isAccepted || item.status === "COMPLETED"
-  ).length
+  // Tiến độ hoàn thành các Mốc bàn giao (ưu tiên số đếm tổng hợp từ API nếu đang ở chế độ summary)
+  const totalScopeCount =
+    contract.summaryScopeCount !== undefined
+      ? contract.summaryScopeCount
+      : contract.scopeItems.length
+  const acceptedScopeCount =
+    contract.summaryAcceptedScopeCount !== undefined
+      ? contract.summaryAcceptedScopeCount
+      : acceptedScopeCountFromItems
   const scopeAcceptancePercent =
     totalScopeCount > 0 ? Math.round((acceptedScopeCount / totalScopeCount) * 100) : 0
 
-  // Công nợ & Thanh toán
-  const totalPaidAmount = contract.installments
-    .filter((i) => i.paymentStatus === "PAID")
-    .reduce((sum, i) => sum + i.amount, 0)
-  const overdueInstallments = contract.installments.filter(
-    (i) => i.paymentStatus === "OVERDUE"
-  )
-  const dueOrOverdueInstallments = contract.installments.filter(
-    (i) => i.paymentStatus === "OVERDUE" || i.paymentStatus === "INVOICED"
-  )
-  const overdueAmount = overdueInstallments.reduce((sum, i) => sum + i.amount, 0)
-  const actionableDebtAmount = dueOrOverdueInstallments.reduce(
-    (sum, i) => sum + i.amount,
-    0
-  )
+  // Tách bạch 2 loại công nợ chưa thu:
+  // 1) OVERDUE (Quá hạn thanh toán)
+  // 2) READY_TO_COLLECT (Cần đòi — chưa quá hạn, đã xuất đòi tiền INVOICED hoặc đã hoàn thành đủ mốc liên kết)
+  const todayLocalStr = getTodayLocalDateStr()
+  let totalPaidAmount = 0
+  let overdueAmount = 0
+  let readyToCollectAmount = 0
+  const overdueInstallments: PaymentInstallment[] = []
+  const readyToCollectInstallments: PaymentInstallment[] = []
+  const actionableInstallments: PaymentInstallment[] = []
+
+  for (const inst of contract.installments) {
+    const requiredIds =
+      inst.linkedMilestoneIds && inst.linkedMilestoneIds.length > 0
+        ? inst.linkedMilestoneIds
+        : inst.linkedMilestoneId
+          ? [inst.linkedMilestoneId]
+          : []
+    const allLinkedFinished =
+      requiredIds.length > 0 &&
+      requiredIds.every((msId) => Boolean(scopeFinishedMap.get(msId)))
+
+    const category = classifyInstallmentCollectionStatus(
+      inst,
+      allLinkedFinished,
+      todayLocalStr
+    )
+
+    if (category === "PAID") {
+      totalPaidAmount += inst.amount
+    } else if (category === "OVERDUE") {
+      overdueInstallments.push(inst)
+      overdueAmount += inst.amount
+      actionableInstallments.push(inst)
+    } else if (category === "READY_TO_COLLECT") {
+      readyToCollectInstallments.push(inst)
+      readyToCollectAmount += inst.amount
+      actionableInstallments.push(inst)
+    }
+  }
+
+  const overdueCount = overdueInstallments.length
+  const readyToCollectCount = readyToCollectInstallments.length
+  const readyToBillInstallments = readyToCollectInstallments
+  const actionableInstallmentCount = overdueCount + readyToCollectCount
+  const actionableDebtAmount = overdueAmount + readyToCollectAmount
   const isFirstInstallmentPaid =
     contract.installments.length > 0 &&
     contract.installments[0].paymentStatus === "PAID"
@@ -715,9 +938,7 @@ export function calculateContractMetrics(contract: ContractProject) {
   const canKickoffToInProject =
     isFirstInstallmentPaid && kickoffEval.isAllChecklistReady
 
-  const isAllInstallmentsPaid =
-    contract.installments.length > 0 &&
-    contract.installments.every((i) => i.paymentStatus === "PAID")
+  const isAllInstallmentsPaid = milestoneCtx.allInstallmentsPaid
 
   const isAllVatIssued =
     contract.installments.length > 0 &&
@@ -747,14 +968,11 @@ export function calculateContractMetrics(contract: ContractProject) {
     isAllVatIssued &&
     isAllAmExpensesReimbursed
 
-  // Cơ chế Phân bổ thưởng dôi dư chuẩn theo yêu cầu Sếp:
-  // Nếu làm thực tế (Real) nhỏ hơn Limit -> Dôi dư ra tiền/mandays:
-  // - 50% giữ lại bù rủi ro cho các mốc sau (nếu mốc sau bị trễ/âm)
-  // - 50% còn lại chia thưởng cho Lead/PM, Dev và Sale/AM
-  const surplusMandays = totalMaxMandays - effectiveRealMandays
-  const surplusValueVnd = surplusMandays * effectiveMandayRate
+  // Cơ chế Phân bổ thưởng dôi dư theo kpiBonusSplitPercent (mặc định 50/50) khớp Backend:
+  const surplusMandays = roundMandays2(totalMaxMandays - effectiveRealMandays)
+  const surplusValueVnd = Math.round(surplusMandays * effectiveMandayRate)
 
-  // Tính Quỹ bù rủi ro tích lũy từ các Mốc đã Finish có lời, trừ đi các Mốc bị âm
+  // Tính Quỹ bù rủi ro & Thưởng tích lũy CHỈ từ các Mốc đã Finish (đồng bộ cho cả role PM khi rate = 0)
   let finishedMilestonesRiskPoolVnd = 0
   let finishedMilestonesBonusPoolVnd = 0
   let unlockedBonusPoolVnd = 0
@@ -764,31 +982,36 @@ export function calculateContractMetrics(contract: ContractProject) {
   let cumulativeRiskReserveMd = 0
   let milestonesOverLimitLossVnd = 0
 
-  milestoneMetricsList.forEach((mm) => {
-    if (mm.isFinished && mm.surplusValueVnd > 0) {
+  for (const mm of milestoneMetricsList) {
+    if (mm.isFinished && mm.surplusMandays > 0) {
       finishedMilestonesRiskPoolVnd += mm.riskBuffer50Vnd
       finishedMilestonesBonusPoolVnd += mm.teamBonus50Vnd
-      cumulativeRiskReserveMd =
-        Math.round((cumulativeRiskReserveMd + mm.riskReserve50Md) * 10) / 10
+      cumulativeRiskReserveMd = roundMandays2(
+        cumulativeRiskReserveMd + mm.riskReserve50Md
+      )
       if (
         mm.bonusUnlockStatus === "UNLOCKED" ||
         mm.bonusUnlockStatus === "DISBURSED"
       ) {
         unlockedBonusPoolVnd += mm.teamBonus50Vnd
-        unlockedBonusMd =
-          Math.round((unlockedBonusMd + mm.bonusSplit50Md) * 10) / 10
-      } else {
+        unlockedBonusMd = roundMandays2(unlockedBonusMd + mm.bonusSplit50Md)
+      } else if (mm.bonusUnlockStatus === "PENDING_PAYMENT") {
         pendingPaymentBonusPoolVnd += mm.teamBonus50Vnd
-        pendingPaymentBonusMd =
-          Math.round((pendingPaymentBonusMd + mm.bonusSplit50Md) * 10) / 10
+        pendingPaymentBonusMd = roundMandays2(
+          pendingPaymentBonusMd + mm.bonusSplit50Md
+        )
       }
-    } else if (mm.surplusValueVnd < 0) {
+    } else if (mm.surplusMandays < 0) {
       milestonesOverLimitLossVnd += Math.abs(mm.surplusValueVnd)
-      cumulativeRiskReserveMd =
-        Math.round((cumulativeRiskReserveMd + mm.surplusMandays) * 10) / 10
+      cumulativeRiskReserveMd = roundMandays2(
+        cumulativeRiskReserveMd + mm.surplusMandays
+      )
     }
-  })
+  }
 
+  const finishedMilestonesBonusMd = roundMandays2(
+    unlockedBonusMd + pendingPaymentBonusMd
+  )
   const netRiskPoolAfterMilestoneLossVnd =
     finishedMilestonesRiskPoolVnd - milestonesOverLimitLossVnd
 
@@ -802,12 +1025,17 @@ export function calculateContractMetrics(contract: ContractProject) {
   const amReimburseNeededVnd = Math.max(0, amTotalSpentVnd - amAdvanceVnd)
 
   const isProfitable = surplusMandays > 0
-  // Mặc định 50% giữ lại bù rủi ro / 50% chia thưởng theo chỉ đạo mới của Sếp
+  const bonusSplitMandays = isProfitable
+    ? roundMandays2(surplusMandays * milestoneCtx.bonusSplitRatio)
+    : 0
+  const riskReserveMandays = isProfitable
+    ? roundMandays2(surplusMandays - bonusSplitMandays)
+    : 0
   const kpiBonusAmountVnd = isProfitable
-    ? Math.round(surplusValueVnd * 0.5)
+    ? Math.round(bonusSplitMandays * effectiveMandayRate)
     : 0
   const maintenanceAndCompanyFundVnd = isProfitable
-    ? surplusValueVnd - kpiBonusAmountVnd
+    ? Math.round(riskReserveMandays * effectiveMandayRate)
     : 0
   const overBudgetLossVnd = !isProfitable ? Math.abs(surplusValueVnd) : 0
   const remainingRiskReserveAfterLossVnd = Math.max(
@@ -822,13 +1050,11 @@ export function calculateContractMetrics(contract: ContractProject) {
       cr.status !== "REJECTED"
   )
   const totalFreeSupportCount = freeSupportCrs.length
-  const totalFreeSupportDevMd = Number(
-    freeSupportCrs
-      .reduce(
-        (s, cr) => s + Number(cr.devMandays ?? cr.pmEstimatedMandays ?? 0),
-        0
-      )
-      .toFixed(2)
+  const totalFreeSupportDevMd = roundMandays2(
+    freeSupportCrs.reduce(
+      (s, cr) => s + Number(cr.devMandays ?? cr.pmEstimatedMandays ?? 0),
+      0
+    )
   )
   const totalFreeSupportRealMd = totalFreeSupportDevMd
 
@@ -843,49 +1069,42 @@ export function calculateContractMetrics(contract: ContractProject) {
       .reverse()[0] ||
     contract.startDate
 
-  const latestCheckDateObj = new Date(latestCheckDateStr)
-  const daysSinceLastCheck = Math.max(
-    0,
-    Math.floor(
-      (todayRef.getTime() - latestCheckDateObj.getTime()) / (1000 * 60 * 60 * 24)
-    )
-  )
+  const latestCheckDateObj = latestCheckDateStr
+    ? new Date(latestCheckDateStr)
+    : null
+  const daysSinceLastCheck =
+    latestCheckDateObj && !Number.isNaN(latestCheckDateObj.getTime())
+      ? Math.max(
+          0,
+          Math.floor(
+            (todayRef.getTime() - latestCheckDateObj.getTime()) /
+              (1000 * 60 * 60 * 24)
+          )
+        )
+      : 0
   const isCheckInOverdue =
     contract.phase === "IN_PROJECT" &&
     daysSinceLastCheck >= (contract.checkCycleDays || 3)
 
-  // Kiểm tra các đợt thanh toán đã hoàn thành đủ các Mốc bàn giao liên kết (1-1, N-1, 1-N) nhưng chưa thu tiền
-  const readyToBillInstallments = contract.installments.filter((inst) => {
-    if (inst.paymentStatus === "PAID") return false
-    const requiredIds =
-      inst.linkedMilestoneIds && inst.linkedMilestoneIds.length > 0
-        ? inst.linkedMilestoneIds
-        : inst.linkedMilestoneId
-        ? [inst.linkedMilestoneId]
-        : []
-    if (requiredIds.length === 0) return false
-    return requiredIds.every((msId) => {
-      const linkedMs = contract.scopeItems.find((s) => s.id === msId)
-      return Boolean(
-        linkedMs && (linkedMs.isAccepted || linkedMs.status === "COMPLETED")
-      )
-    })
-  })
-
   // Tự động đánh giá Đèn Sức Khỏe (Báo động Đỏ ngay khi bất kỳ Mốc nào hoặc Dự án vượt Limit!)
-  const delayedScopeItems = contract.scopeItems.filter((s) => s.status === "DELAYED")
-  const overLimitMilestones = milestoneMetricsList.filter((m) => m.isOverLimit)
-  const overTargetMilestones = milestoneMetricsList.filter((m) => m.isOverTarget)
-  const hasDelayedMilestone = delayedScopeItems.length > 0
-  const hasOverduePayment = overdueAmount > 0
+  const hasDelayedMilestone =
+    delayedScopeItems.length > 0 || (contract.summaryDelayedScopeCount ?? 0) > 0
+  const hasOverduePayment =
+    overdueAmount > 0 || (contract.summaryOverdueInstallmentCount ?? 0) > 0
+  const hasAnyOverLimitMilestone =
+    overLimitMilestones.length > 0 ||
+    (contract.summaryOverLimitScopeCount ?? 0) > 0
   const isOverMaxCredit =
-    effectiveRealMandays > totalMaxMandays || overLimitMilestones.length > 0
+    effectiveRealMandays > totalMaxMandays || hasAnyOverLimitMilestone
   const isOverAmTarget =
-    effectiveRealMandays > effectiveTargetMandays || overTargetMilestones.length > 0
+    effectiveRealMandays > effectiveTargetMandays ||
+    overTargetMilestones.length > 0 ||
+    (contract.summaryOverTargetScopeCount ?? 0) > 0
   const pendingCrs = contract.changeRequests.filter(
     (cr) => cr.status === "AM_QUOTING" || cr.status === "PM_ESTIMATING"
   )
-  const hasPendingCrQuoting = pendingCrs.length > 0
+  const hasPendingCrQuoting =
+    pendingCrs.length > 0 || (contract.summaryPendingCrCount ?? 0) > 0
 
   let healthStatus: HealthStatus = "GREEN"
   let healthReason =
@@ -898,8 +1117,11 @@ export function calculateContractMetrics(contract: ContractProject) {
     hasOverduePayment
   ) {
     healthStatus = "RED"
-    if (isOverMaxCredit) {
+    if (effectiveRealMandays > totalMaxMandays) {
       healthReason = `BÁO ĐỘNG ĐỎ (ÂM QUỸ): Thực tế tiêu hao (${effectiveRealMandays} MD) vượt Limit công ty cấp (${totalMaxMandays} MD)!`
+    } else if (hasAnyOverLimitMilestone) {
+      healthReason =
+        "BÁO ĐỘNG ĐỎ: Có Mốc bàn giao tiêu hao vượt Limit công ty cấp!"
     } else if (contract.manualForceRedFlag && contract.manualRedFlagReason) {
       healthReason = contract.manualRedFlagReason
     } else if (hasDelayedMilestone) {
@@ -984,19 +1206,14 @@ export function calculateContractMetrics(contract: ContractProject) {
       ? autoBlockers.join(" • ")
       : "Số dư Credit & Lịch bàn giao đang chạy tốt")
 
-  const bonusSplitMandays = isProfitable
-    ? Math.round(surplusMandays * 0.5 * 10) / 10
-    : 0
-  const riskReserveMandays = isProfitable
-    ? Math.round((surplusMandays - bonusSplitMandays) * 10) / 10
-    : 0
-
   return {
     totalContractValue,
     riskReserveAmount,
     baseInternalCreditVnd,
     upsellInternalCreditVnd,
     totalInternalCreditVnd,
+    effectiveMandayRate,
+    milestoneMetricsById,
     totalMaxMandays, // 1. Limit
     effectiveTargetMandays, // 2. Target
     effectiveEstimateMandays, // 3. Estimate
@@ -1011,7 +1228,14 @@ export function calculateContractMetrics(contract: ContractProject) {
     acceptedScopeCount,
     scopeAcceptancePercent,
     totalPaidAmount,
+    overdueInstallments,
+    overdueCount,
     overdueAmount,
+    readyToCollectInstallments,
+    readyToCollectCount,
+    readyToCollectAmount,
+    actionableInstallments,
+    actionableInstallmentCount,
     actionableDebtAmount,
     readyToBillInstallments,
     isFirstInstallmentPaid,
@@ -1029,6 +1253,7 @@ export function calculateContractMetrics(contract: ContractProject) {
     riskReserveMandays,
     finishedMilestonesRiskPoolVnd,
     finishedMilestonesBonusPoolVnd,
+    finishedMilestonesBonusMd,
     unlockedBonusPoolVnd,
     pendingPaymentBonusPoolVnd,
     unlockedBonusMd,

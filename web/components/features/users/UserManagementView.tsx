@@ -128,6 +128,7 @@ export function UserManagementView() {
   const canManageUsers =
     isAuthenticated &&
     (user?.role === "ADMIN" || user?.role === "BOD")
+  const isAdmin = isAuthenticated && user?.role === "ADMIN"
 
   const [page, setPage] = React.useState(1)
   const [searchInput, setSearchInput] = React.useState("")
@@ -255,7 +256,9 @@ export function UserManagementView() {
           full_name: values.full_name.trim(),
           department: values.department?.trim() || null,
           role: values.role,
-          new_password: values.new_password?.trim() || undefined,
+          ...(isAdmin && values.new_password?.trim()
+            ? { new_password: values.new_password.trim() }
+            : {}),
         },
       })
       toast.success(`Đã cập nhật tài khoản "${editingUser.username}"`)
@@ -738,7 +741,9 @@ export function UserManagementView() {
               <span className="font-mono text-primary">{editingUser?.username}</span>
             </DialogTitle>
             <DialogDescription>
-              Chỉnh sửa họ tên, phòng ban, vai trò hoặc đặt lại mật khẩu mới.
+              {isAdmin
+                ? "Chỉnh sửa họ tên, phòng ban, vai trò hoặc đặt lại mật khẩu mới."
+                : "Chỉnh sửa họ tên, phòng ban và vai trò tài khoản (chỉ ADMIN mới được đặt lại mật khẩu)."}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={editForm.handleSubmit(handleEditSubmit)} className="space-y-4">
@@ -783,20 +788,22 @@ export function UserManagementView() {
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-password">Đặt lại mật khẩu mới (tuỳ chọn)</Label>
-              <Input
-                id="edit-password"
-                type="password"
-                placeholder="Bỏ trống nếu giữ nguyên mật khẩu hiện tại"
-                {...editForm.register("new_password")}
-              />
-              {editForm.formState.errors.new_password && (
-                <p className="text-xs text-red-600">
-                  {editForm.formState.errors.new_password.message}
-                </p>
-              )}
-            </div>
+            {isAdmin && (
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-password">Đặt lại mật khẩu mới (tuỳ chọn)</Label>
+                <Input
+                  id="edit-password"
+                  type="password"
+                  placeholder="Bỏ trống nếu giữ nguyên mật khẩu hiện tại"
+                  {...editForm.register("new_password")}
+                />
+                {editForm.formState.errors.new_password && (
+                  <p className="text-xs text-red-600">
+                    {editForm.formState.errors.new_password.message}
+                  </p>
+                )}
+              </div>
+            )}
 
             <DialogFooter>
               <Button

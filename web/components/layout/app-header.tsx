@@ -480,13 +480,15 @@ export function AppHeader() {
                       </FastLink>
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem
-                    className="cursor-pointer flex items-center gap-2"
-                    onClick={() => setChangePwdOpen(true)}
-                  >
-                    <IconKey className="size-4 text-slate-600" />
-                    <span>Đổi mật khẩu</span>
-                  </DropdownMenuItem>
+                  {user.role === "ADMIN" && (
+                    <DropdownMenuItem
+                      className="cursor-pointer flex items-center gap-2"
+                      onClick={() => setChangePwdOpen(true)}
+                    >
+                      <IconKey className="size-4 text-slate-600" />
+                      <span>Đổi mật khẩu</span>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     className="cursor-pointer flex items-center gap-2 text-red-600 focus:text-red-600"
                     onClick={() => logout()}
@@ -508,7 +510,9 @@ export function AppHeader() {
         </div>
       </div>
 
-      <ChangePasswordModal open={changePwdOpen} onOpenChange={setChangePwdOpen} />
+      {user?.role === "ADMIN" && (
+        <ChangePasswordModal open={changePwdOpen} onOpenChange={setChangePwdOpen} />
+      )}
 
       {/* Hộp thoại Tìm kiếm nhanh toàn hệ thống (Ctrl + K) */}
       <Dialog open={searchOpen} onOpenChange={handleSearchOpenChange}>

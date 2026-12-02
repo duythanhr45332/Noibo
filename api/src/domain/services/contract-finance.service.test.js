@@ -157,4 +157,21 @@ describe('contract-finance.service', () => {
       bonusPaidAmount: 10_000_000,
     });
   });
+
+  test('stripFinancialFieldsForRole zeroes overdue_installment_count for PM summary', () => {
+    const sample = {
+      base_contract_value: 500_000_000,
+      standard_manday_rate: 2_500_000,
+      overdue_installment_count: 2,
+      over_limit_scope_count: 1,
+    };
+    const pmView = stripFinancialFieldsForRole(sample, 'PM');
+    expect(pmView.base_contract_value).toBeNull();
+    expect(pmView.standard_manday_rate).toBeNull();
+    expect(pmView.overdue_installment_count).toBe(0);
+    expect(pmView.over_limit_scope_count).toBe(1);
+
+    const amView = stripFinancialFieldsForRole(sample, 'AM');
+    expect(amView.overdue_installment_count).toBe(2);
+  });
 });

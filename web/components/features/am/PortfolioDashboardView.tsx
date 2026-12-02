@@ -75,9 +75,25 @@ export function PortfolioDashboardView() {
   const [phaseFilter, setPhaseFilter] = React.useState<string>("ALL")
   const [customerFilter, setCustomerFilter] = React.useState<string>("ALL")
 
+  const metricsById = React.useMemo(() => {
+    const map = new Map<string, ReturnType<typeof calculateContractMetrics>>()
+    contracts.forEach((c) => {
+      map.set(c.id, calculateContractMetrics(c))
+    })
+    return map
+  }, [contracts])
+
+  const allRedCount = React.useMemo(() => {
+    let count = 0
+    contracts.forEach((c) => {
+      if (metricsById.get(c.id)?.healthStatus === "RED") count++
+    })
+    return count
+  }, [contracts, metricsById])
+
   const filteredContracts = React.useMemo(() => {
     return contracts.filter((c) => {
-      const m = calculateContractMetrics(c)
+      const m = metricsById.get(c.id)!
       if (healthFilter !== "ALL" && m.healthStatus !== healthFilter) return false
       if (phaseFilter !== "ALL" && c.phase !== phaseFilter) return false
       if (customerFilter !== "ALL" && c.customerId !== customerFilter)
@@ -93,48 +109,7 @@ export function PortfolioDashboardView() {
       }
       return true
     })
-  }, [contracts, healthFilter, phaseFilter, customerFilter, searchQuery])
-
-  const summary = React.useMemo(() => {
-    let greenCount = 0
-    let yellowCount = 0
-    let redCount = 0
-    let totalLimitMd = 0
-    let totalTargetMd = 0
-    let totalEstimateMd = 0
-    let totalRealMd = 0
-    let totalContractValueVnd = 0
-
-    filteredContracts.forEach((c) => {
-      const m = calculateContractMetrics(c)
-      if (m.healthStatus === "GREEN") greenCount++
-      if (m.healthStatus === "YELLOW") yellowCount++
-      if (m.healthStatus === "RED") redCount++
-
-      totalLimitMd += m.totalMaxMandays
-      totalTargetMd += m.effectiveTargetMandays
-      totalEstimateMd += m.effectiveEstimateMandays
-      totalRealMd += m.effectiveRealMandays
-      totalContractValueVnd += m.totalContractValue
-    })
-
-    const totalRemainingMd = totalLimitMd - totalRealMd
-    const avgBurnPct =
-      totalLimitMd > 0 ? Math.round((totalRealMd / totalLimitMd) * 100) : 0
-
-    return {
-      greenCount,
-      yellowCount,
-      redCount,
-      totalLimitMd,
-      totalTargetMd,
-      totalEstimateMd,
-      totalRealMd,
-      totalRemainingMd,
-      avgBurnPct,
-      totalContractValueVnd,
-    }
-  }, [filteredContracts])
+  }, [contracts, metricsById, healthFilter, phaseFilter, customerFilter, searchQuery])
 
   const handleExportCsv = () => {
     if (filteredContracts.length === 0) {
@@ -142,7 +117,7 @@ export function PortfolioDashboardView() {
       return
     }
     const rows = filteredContracts.map((c) => {
-      const m = calculateContractMetrics(c)
+      const m = metricsById.get(c.id) || calculateContractMetrics(c)
       const remainingMd =
         roleView === "PM"
           ? m.effectiveTargetMandays - m.effectiveRealMandays
@@ -229,7 +204,7 @@ export function PortfolioDashboardView() {
               )}
             >
               <span className="size-2 rounded-full bg-red-500" />
-              Vượt trần ngân sách ({summary.redCount})
+              Vượt trần ngân sách ({allRedCount})
             </button>
           </div>
 
@@ -360,17 +335,17 @@ export function PortfolioDashboardView() {
 
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredContracts.map((contract) => {
-                const m = calculateContractMetrics(contract)
+                const m = metricsById.get(contract.id) || calculateContractMetrics(contract)
                 const phaseInfo = PHASE_BADGE_MAP[contract.phase]
                 const remainingMd =
                   roleView === "PM"
-                    ? m.effectiveTargetMandays - m.effectiveRealMandays
+                    ? Math.round((m.effectiveTargetMandays - m.effectiveRealMandays) * 100) / 100
                     : m.surplusMandays
                 const burnPct =
                   roleView === "PM"
                     ? m.burnVsTargetPercent
                     : m.burnVsMaxPercent
-                const isOver = remainingMd < 0
+                const isOver = roleView === "PM" ? remainingMd < 0 : m.isOverLimit
 
                 return (
                   <tr

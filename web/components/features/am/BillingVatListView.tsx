@@ -47,8 +47,12 @@ import { useWorkspaceUi } from "@/components/providers/workspace-ui-provider"
 import { useWorkspaceCustomerOptions } from "@/lib/hooks/use-workspace-data"
 import { PersonAvatar } from "@/components/features/am/ProductiveHomeDashboard"
 import {
+  buildMilestoneMetricsContext,
+  classifyInstallmentCollectionStatus,
   ContractProject,
   getMilestoneFourMetrics,
+  getTodayLocalDateStr,
+  InstallmentCollectionCategory,
   PaymentInstallment,
   ScopeItem,
 } from "@/lib/mock/am-types"
@@ -61,6 +65,7 @@ interface FlattenedInstallmentRow {
   installment: PaymentInstallment
   linkedMilestonesLabel: string
   allLinkedMilestonesFinished: boolean
+  collectionStatus: InstallmentCollectionCategory
 }
 
 interface FlattenedBonusRow {
@@ -156,26 +161,28 @@ export function BillingVatListView() {
             (s) => s.isAccepted || s.status === "COMPLETED"
           )
 
+        const collectionStatus = classifyInstallmentCollectionStatus(
+          inst,
+          allLinkedMilestonesFinished,
+          getTodayLocalDateStr()
+        )
+
         list.push({
           contract: c,
           installment: inst,
           linkedMilestonesLabel,
           allLinkedMilestonesFinished,
+          collectionStatus,
         })
       })
     })
     return list
   }, [contracts])
 
-  const filteredInstallmentRows = React.useMemo(() => {
+  const baseFilteredInstallmentRows = React.useMemo(() => {
     return allInstallmentRows.filter((row) => {
       const { contract, installment } = row
       if (projectFilter !== "ALL" && contract.id !== projectFilter) return false
-      if (
-        paymentFilter !== "ALL" &&
-        installment.paymentStatus !== paymentFilter
-      )
-        return false
 
       const hasFullVat =
         installment.vatInvoiceStatus === "ISSUED" &&
@@ -195,14 +202,22 @@ export function BillingVatListView() {
       }
       return true
     })
-  }, [allInstallmentRows, projectFilter, paymentFilter, vatFilter, searchQuery])
+  }, [allInstallmentRows, projectFilter, vatFilter, searchQuery])
+
+  const filteredInstallmentRows = React.useMemo(() => {
+    if (paymentFilter === "ALL") return baseFilteredInstallmentRows
+    return baseFilteredInstallmentRows.filter(
+      (row) => row.collectionStatus === paymentFilter
+    )
+  }, [baseFilteredInstallmentRows, paymentFilter])
 
   const bonusRows = React.useMemo<FlattenedBonusRow[]>(() => {
     const list: FlattenedBonusRow[] = []
     contracts.forEach((c) => {
       if (projectFilter !== "ALL" && c.id !== projectFilter) return
+      const ctx = buildMilestoneMetricsContext(c)
       c.scopeItems.forEach((item) => {
-        const four = getMilestoneFourMetrics(item, c)
+        const four = getMilestoneFourMetrics(item, c, ctx)
         if (searchQuery.trim() !== "") {
           const q = searchQuery.toLowerCase()
           const match =
@@ -223,23 +238,26 @@ export function BillingVatListView() {
     return list
   }, [contracts, projectFilter, searchQuery])
 
-  // Summary cho Bảng 1 (Payment Tranches & VAT)
+  // Summary cho Bảng 1 (Payment Tranches & VAT — tách rõ 2 loại: Quá hạn và Cần đòi)
   const trancheSummary = React.useMemo(() => {
     let totalAmount = 0
     let paidAmount = 0
-    let actionableDebtAmount = 0
+    let overdueAmount = 0
+    let overdueCount = 0
+    let readyToCollectAmount = 0
+    let readyToCollectCount = 0
     let issuedVatCount = 0
 
-    filteredInstallmentRows.forEach(({ installment, allLinkedMilestonesFinished }) => {
+    baseFilteredInstallmentRows.forEach(({ installment, collectionStatus }) => {
       totalAmount += installment.amount
-      if (installment.paymentStatus === "PAID") {
+      if (collectionStatus === "PAID") {
         paidAmount += installment.amount
-      } else if (
-        installment.paymentStatus === "INVOICED" ||
-        installment.paymentStatus === "OVERDUE" ||
-        allLinkedMilestonesFinished
-      ) {
-        actionableDebtAmount += installment.amount
+      } else if (collectionStatus === "OVERDUE") {
+        overdueAmount += installment.amount
+        overdueCount++
+      } else if (collectionStatus === "READY_TO_COLLECT") {
+        readyToCollectAmount += installment.amount
+        readyToCollectCount++
       }
       if (installment.vatInvoiceStatus === "ISSUED") {
         issuedVatCount++
@@ -249,10 +267,13 @@ export function BillingVatListView() {
     return {
       totalAmount,
       paidAmount,
-      actionableDebtAmount,
+      overdueAmount,
+      overdueCount,
+      readyToCollectAmount,
+      readyToCollectCount,
       issuedVatCount,
     }
-  }, [filteredInstallmentRows])
+  }, [baseFilteredInstallmentRows])
 
   // Summary cho Bảng 2 (50/50 Rolling Bonus & Risk Pool — chỉ tính theo số ngày)
   const bonusSummary = React.useMemo(() => {
@@ -266,7 +287,11 @@ export function BillingVatListView() {
     bonusRows.forEach(({ four }) => {
       totalLimitMd += four.limitMandays
       totalRealMd += four.realMandays
-      totalRiskReserveMd += four.riskReserve50Md
+      if (four.isFinished && four.surplusMandays > 0) {
+        totalRiskReserveMd += four.riskReserve50Md
+      } else if (four.surplusMandays < 0) {
+        totalRiskReserveMd += four.surplusMandays
+      }
       if (four.bonusUnlockStatus === "DISBURSED") {
         totalDisbursedBonusMd += four.bonusSplit50Md
       } else if (four.bonusUnlockStatus === "UNLOCKED") {
@@ -277,12 +302,12 @@ export function BillingVatListView() {
     })
 
     return {
-      totalLimitMd,
-      totalRealMd,
-      totalRiskReserveMd: Number(totalRiskReserveMd.toFixed(1)),
-      totalUnlockedBonusMd: Number(totalUnlockedBonusMd.toFixed(1)),
-      totalDisbursedBonusMd: Number(totalDisbursedBonusMd.toFixed(1)),
-      totalPendingBonusMd: Number(totalPendingBonusMd.toFixed(1)),
+      totalLimitMd: Number(totalLimitMd.toFixed(2)),
+      totalRealMd: Number(totalRealMd.toFixed(2)),
+      totalRiskReserveMd: Number(totalRiskReserveMd.toFixed(2)),
+      totalUnlockedBonusMd: Number(totalUnlockedBonusMd.toFixed(2)),
+      totalDisbursedBonusMd: Number(totalDisbursedBonusMd.toFixed(2)),
+      totalPendingBonusMd: Number(totalPendingBonusMd.toFixed(2)),
     }
   }, [bonusRows])
 
@@ -469,12 +494,12 @@ export function BillingVatListView() {
       dueDate: formatDateVi(row.installment.dueDate),
       amount: row.installment.amount,
       paymentStatus:
-        row.installment.paymentStatus === "PAID"
+        row.collectionStatus === "PAID"
           ? "Đã thu tiền"
-          : row.installment.paymentStatus === "OVERDUE"
+          : row.collectionStatus === "OVERDUE"
             ? "Quá hạn"
-            : row.installment.paymentStatus === "INVOICED"
-              ? "Đang đòi tiền"
+            : row.collectionStatus === "READY_TO_COLLECT"
+              ? "Cần đòi"
               : "Chờ nghiệm thu",
       paidDate: formatDateVi(row.installment.paidDate),
       vatStatus:
@@ -550,10 +575,10 @@ export function BillingVatListView() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="ALL">Mọi trạng thái thu</SelectItem>
-              <SelectItem value="PAID">Đã thu tiền</SelectItem>
-              <SelectItem value="INVOICED">Đòi tiền</SelectItem>
               <SelectItem value="OVERDUE">Quá hạn</SelectItem>
+              <SelectItem value="READY_TO_COLLECT">Cần đòi</SelectItem>
               <SelectItem value="PENDING">Chờ nghiệm thu Mốc</SelectItem>
+              <SelectItem value="PAID">Đã thu tiền</SelectItem>
             </SelectContent>
           </Select>
 
@@ -602,20 +627,61 @@ export function BillingVatListView() {
             </span>
           </div>
           {roleView !== "PM" && (
-            <div className="flex items-center gap-4 text-sm">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs sm:text-sm">
               <span className="text-blue-100">
                 Đã thu:{" "}
-                <strong className="font-semibold text-white tabular-nums">
+                <strong className="font-semibold text-emerald-300 tabular-nums">
                   {formatMoney(trancheSummary.paidAmount)}
                 </strong>
               </span>
-              <span className="text-blue-200/60">•</span>
-              <span className="text-blue-100">
-                Cần đòi ngay:{" "}
-                <strong className="font-semibold text-amber-300 tabular-nums">
-                  {formatMoney(trancheSummary.actionableDebtAmount)}
+              <span className="text-blue-200/50">•</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setPaymentFilter((prev) =>
+                    prev === "OVERDUE" ? "ALL" : "OVERDUE"
+                  )
+                }
+                title="Bấm để lọc nhanh các đợt Quá hạn"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 transition-colors border",
+                  paymentFilter === "OVERDUE"
+                    ? "bg-red-600 text-white border-red-400"
+                    : "bg-red-500/20 text-rose-200 border-red-400/35 hover:bg-red-500/30"
+                )}
+              >
+                <span>Quá hạn ({trancheSummary.overdueCount}):</span>
+                <strong className="font-semibold text-white tabular-nums">
+                  {formatMoney(trancheSummary.overdueAmount)}
                 </strong>
-              </span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setPaymentFilter((prev) =>
+                    prev === "READY_TO_COLLECT" ? "ALL" : "READY_TO_COLLECT"
+                  )
+                }
+                title="Bấm để lọc nhanh các đợt Cần đòi (chưa quá hạn)"
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 transition-colors border",
+                  paymentFilter === "READY_TO_COLLECT"
+                    ? "bg-amber-500 text-slate-950 border-amber-300"
+                    : "bg-amber-400/20 text-amber-200 border-amber-300/35 hover:bg-amber-400/30"
+                )}
+              >
+                <span>Cần đòi ({trancheSummary.readyToCollectCount}):</span>
+                <strong
+                  className={cn(
+                    "font-semibold tabular-nums",
+                    paymentFilter === "READY_TO_COLLECT"
+                      ? "text-slate-950"
+                      : "text-amber-300"
+                  )}
+                >
+                  {formatMoney(trancheSummary.readyToCollectAmount)}
+                </strong>
+              </button>
             </div>
           )}
         </div>
@@ -650,13 +716,9 @@ export function BillingVatListView() {
                   installment,
                   linkedMilestonesLabel,
                   allLinkedMilestonesFinished,
+                  collectionStatus,
                 } = row
-                const isPaid = installment.paymentStatus === "PAID"
-                const isReadyToCollect =
-                  !isPaid &&
-                  (allLinkedMilestonesFinished ||
-                    installment.paymentStatus === "INVOICED" ||
-                    installment.paymentStatus === "OVERDUE")
+                const isPaid = collectionStatus === "PAID"
 
                 const hasFullVat =
                   installment.vatInvoiceStatus === "ISSUED" &&
@@ -667,22 +729,27 @@ export function BillingVatListView() {
                     key={`${contract.id}-${installment.id}`}
                     className="hover:bg-slate-50/90 transition-colors whitespace-nowrap group"
                   >
-                    {/* 1. Trạng thái thu */}
+                    {/* 1. Trạng thái thu (Tách bạch: Quá hạn vs Cần đòi) */}
                     <td className="py-3.5 pl-5 pr-3">
-                      {isPaid ? (
+                      {collectionStatus === "PAID" ? (
                         <span className="inline-flex items-center gap-1 rounded-md px-2.5 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/70">
                           <IconCheck className="size-3.5" />
                           Đã thu ({formatDateVi(installment.paidDate, "Hoàn tất")})
                         </span>
-                      ) : installment.paymentStatus === "OVERDUE" ? (
-                        <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-red-50 text-red-700 border border-red-200/70">
-                          Quá hạn • Cần đòi
+                      ) : collectionStatus === "OVERDUE" ? (
+                        <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold bg-red-50 text-red-700 border border-red-200/80">
+                          Quá hạn
                         </span>
-                      ) : isReadyToCollect ? (
-                        <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200/70">
-                          {installment.paymentStatus === "INVOICED"
-                            ? "Đòi tiền"
-                            : "Mốc xong • Đòi tiền"}
+                      ) : collectionStatus === "READY_TO_COLLECT" ? (
+                        <span
+                          className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200/80"
+                          title={
+                            allLinkedMilestonesFinished
+                              ? "Mốc bàn giao liên kết đã hoàn thành — cần đòi tiền khách hàng"
+                              : "Đã gửi yêu cầu thanh toán — đang đòi tiền khách hàng"
+                          }
+                        >
+                          Cần đòi
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-md px-2.5 py-0.5 text-xs font-medium bg-slate-100 text-slate-600">

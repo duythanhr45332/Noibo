@@ -206,6 +206,9 @@ function stripFinancialFieldsForRole(contract, role) {
     clone.vat_portion_amount = null;
     clone.non_vat_portion_amount = null;
     clone.am_advance_amount = null;
+    if (clone.overdue_installment_count !== undefined) {
+      clone.overdue_installment_count = 0;
+    }
 
     if (Array.isArray(clone.scope_items)) {
       clone.scope_items = clone.scope_items.map((s) => ({

@@ -10,10 +10,22 @@ class UpdateUser {
     this.logger = logger;
   }
 
-  async execute(userId, { full_name, department, role, new_password, actorId = null }) {
+  async execute(
+    userId,
+    { full_name, department, role, new_password, actorId = null, actorRole = null }
+  ) {
     const existing = await this.userRepository.findById(userId);
     if (!existing) {
       throw new ApiError(HttpStatus.NOT_FOUND, 'Không tìm thấy người dùng', 'userId');
+    }
+
+    const hasNewPassword = Boolean(new_password && String(new_password).trim().length > 0);
+    if (hasNewPassword && actorRole !== ROLES.ADMIN) {
+      throw new ApiError(
+        HttpStatus.FORBIDDEN,
+        'Chỉ tài khoản ADMIN mới có quyền đổi hoặc đặt lại mật khẩu',
+        'new_password'
+      );
     }
 
     if (role !== undefined && !isValidRole(role)) {

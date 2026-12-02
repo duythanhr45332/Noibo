@@ -168,6 +168,7 @@ class UserController {
       const updated = await updateUserUseCase.execute(req.params.id, {
         ...payload,
         actorId: req.user?.user_id || null,
+        actorRole: req.user?.role || null,
       });
 
       return res.status(HttpStatus.OK).json({

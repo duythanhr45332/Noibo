@@ -1023,8 +1023,17 @@ class PostgresSprint3Repository {
       db.query(`
         SELECT
           COALESCE(SUM(amount_total) FILTER (WHERE payment_status = 'PAID'), 0)::bigint AS total_paid_amount,
-          COALESCE(SUM(amount_total) FILTER (WHERE payment_status = 'OVERDUE'), 0)::bigint AS total_overdue_amount,
-          COUNT(DISTINCT contract_id) FILTER (WHERE payment_status = 'OVERDUE')::int AS overdue_contracts_count,
+          COALESCE(
+            SUM(amount_total) FILTER (
+              WHERE payment_status = 'OVERDUE'
+                OR (payment_status IN ('PENDING', 'INVOICED') AND due_date IS NOT NULL AND due_date < CURRENT_DATE)
+            ),
+            0
+          )::bigint AS total_overdue_amount,
+          COUNT(DISTINCT contract_id) FILTER (
+            WHERE payment_status = 'OVERDUE'
+              OR (payment_status IN ('PENDING', 'INVOICED') AND due_date IS NOT NULL AND due_date < CURRENT_DATE)
+          )::int AS overdue_contracts_count,
           COUNT(*) FILTER (WHERE vat_invoice_status = 'SENT_TO_ACCOUNTANT')::int AS vat_queue_count
         FROM payment_installments
         WHERE deleted_at IS NULL

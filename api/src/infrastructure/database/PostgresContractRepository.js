@@ -69,6 +69,18 @@ function mapContractSummary(row) {
     scope_count: row.scope_count !== undefined ? Number(row.scope_count) : undefined,
     accepted_scope_count:
       row.accepted_scope_count !== undefined ? Number(row.accepted_scope_count) : undefined,
+    over_limit_scope_count:
+      row.over_limit_scope_count !== undefined ? Number(row.over_limit_scope_count) : undefined,
+    over_target_scope_count:
+      row.over_target_scope_count !== undefined ? Number(row.over_target_scope_count) : undefined,
+    delayed_scope_count:
+      row.delayed_scope_count !== undefined ? Number(row.delayed_scope_count) : undefined,
+    overdue_installment_count:
+      row.overdue_installment_count !== undefined
+        ? Number(row.overdue_installment_count)
+        : undefined,
+    pending_cr_count:
+      row.pending_cr_count !== undefined ? Number(row.pending_cr_count) : undefined,
   };
 }
 
@@ -135,7 +147,31 @@ class PostgresContractRepository {
         COALESCE(SUM(s.actual_mandays), 0)::numeric(10,2) AS total_actual_mandays,
         COALESCE(SUM(s.support_mandays), 0)::numeric(10,2) AS total_support_mandays,
         COUNT(s.scope_item_id)::int AS scope_count,
-        COUNT(s.scope_item_id) FILTER (WHERE s.is_accepted = true)::int AS accepted_scope_count
+        COUNT(s.scope_item_id) FILTER (WHERE s.is_accepted = true OR s.execution_status = 'COMPLETED')::int AS accepted_scope_count,
+        COUNT(s.scope_item_id) FILTER (WHERE s.actual_mandays > s.limit_mandays)::int AS over_limit_scope_count,
+        COUNT(s.scope_item_id) FILTER (WHERE s.actual_mandays > s.target_mandays)::int AS over_target_scope_count,
+        COUNT(s.scope_item_id) FILTER (WHERE s.execution_status IN ('DELAYED', 'BLOCKED'))::int AS delayed_scope_count,
+        (
+          SELECT COUNT(*)::int
+          FROM payment_installments pi
+          WHERE pi.contract_id = c.contract_id
+            AND pi.deleted_at IS NULL
+            AND (
+              pi.payment_status = 'OVERDUE'
+              OR (
+                pi.payment_status IN ('PENDING', 'INVOICED')
+                AND pi.due_date IS NOT NULL
+                AND pi.due_date < CURRENT_DATE
+              )
+            )
+        ) AS overdue_installment_count,
+        (
+          SELECT COUNT(*)::int
+          FROM change_requests cr
+          WHERE cr.contract_id = c.contract_id
+            AND cr.deleted_at IS NULL
+            AND cr.status IN ('PM_ESTIMATING', 'AM_QUOTING', 'PENDING_CLIENT_QUOTE')
+        ) AS pending_cr_count
       FROM contracts c
       LEFT JOIN customers cust ON cust.customer_id = c.customer_id
       LEFT JOIN users u_am ON u_am.user_id = c.owner_am_id
