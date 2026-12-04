@@ -1,6 +1,18 @@
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { ROLES } = require('../../domain/constants/roles');
+const { ROLES, hasAnyRole, isPmOnlyRole } = require('../../domain/constants/roles');
+
+function toDateKey(val) {
+  if (!val) return null;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(val).trim();
+  return str ? str.slice(0, 10) : null;
+}
 
 class UpdateScopeItem {
   constructor({ scopeItemRepository, auditLogRepository, logger }) {
@@ -19,9 +31,9 @@ class UpdateScopeItem {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'Hợp đồng đã Đóng sổ (CLOSED)', 'phase');
     }
 
-    const isBodOrAdmin = actorRole === ROLES.ADMIN || actorRole === ROLES.BOD;
-    const isAm = actorRole === ROLES.AM;
-    const isPm = actorRole === ROLES.PM;
+    const isBodOrAdmin = hasAnyRole(actorRole, [ROLES.ADMIN, ROLES.BOD]);
+    const isAm = !isBodOrAdmin && hasAnyRole(actorRole, [ROLES.AM]);
+    const isPm = isPmOnlyRole(actorRole);
 
     if (!isBodOrAdmin && !isAm && !isPm) {
       throw new ApiError(HttpStatus.FORBIDDEN, 'Vai trò hiện tại không có quyền sửa Mốc', 'auth');
@@ -87,6 +99,19 @@ class UpdateScopeItem {
         HttpStatus.BAD_REQUEST,
         'Ước tính Bàn giao (BG) không được âm',
         'handover_estimated_mandays'
+      );
+    }
+
+    const nextStartDate =
+      payload.start_date !== undefined ? toDateKey(payload.start_date) : toDateKey(existing.start_date);
+    const nextDueDate =
+      payload.due_date !== undefined ? toDateKey(payload.due_date) : toDateKey(existing.due_date);
+
+    if (nextStartDate && nextDueDate && nextDueDate < nextStartDate) {
+      throw new ApiError(
+        HttpStatus.BAD_REQUEST,
+        'Hạn bàn giao (Đến ngày) của Mốc không được nhỏ hơn Ngày bắt đầu',
+        'due_date'
       );
     }
 

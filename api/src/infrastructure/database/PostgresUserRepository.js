@@ -1,6 +1,7 @@
 const db = require('../../config/database');
 const User = require('../../domain/entities/User');
 const UserRepository = require('../../domain/repositories/user.repository');
+const { normalizeRoles, getPrimaryRole, ROLES } = require('../../domain/constants/roles');
 
 const SAFE_USER_COLUMNS = `
   user_id,
@@ -8,6 +9,7 @@ const SAFE_USER_COLUMNS = `
   full_name,
   department,
   role,
+  roles,
   is_active,
   deleted_at,
   created_at,
@@ -57,7 +59,7 @@ class PostgresUserRepository extends UserRepository {
 
     if (role && role.trim()) {
       params.push(role.trim());
-      conditions.push(`role = $${params.length}`);
+      conditions.push(`($${params.length} = ANY(roles) OR role = $${params.length})`);
     }
 
     if (typeof isActive === 'boolean') {
@@ -102,38 +104,53 @@ class PostgresUserRepository extends UserRepository {
 
     if (role && role.trim()) {
       params.push(role.trim());
-      conditions.push(`role = $${params.length}`);
+      conditions.push(`($${params.length} = ANY(roles) OR role = $${params.length})`);
     }
 
     const query = `
-      SELECT user_id, username, full_name, department, role
+      SELECT user_id, username, full_name, department, role, roles
       FROM users
       WHERE ${conditions.join(' AND ')}
       ORDER BY full_name ASC, username ASC
     `;
 
     const result = await db.query(query, params);
-    return result.rows;
+    return result.rows.map((row) => {
+      const normalized = normalizeRoles(
+        Array.isArray(row.roles) && row.roles.length > 0 ? row.roles : row.role,
+        ROLES.AM
+      );
+      return {
+        ...row,
+        role: getPrimaryRole(normalized, ROLES.AM),
+        roles: normalized,
+      };
+    });
   }
 
   async countActiveByRole(role) {
     const query = `
       SELECT COUNT(*)::int AS total
       FROM users
-      WHERE role = $1 AND is_active = true AND deleted_at IS NULL
+      WHERE ($1 = ANY(roles) OR role = $1) AND is_active = true AND deleted_at IS NULL
     `;
     const result = await db.query(query, [role]);
     return result.rows[0]?.total || 0;
   }
 
   async create(
-    { username, password_hash, full_name, department = null, role, is_active = true },
+    { username, password_hash, full_name, department = null, role, roles = null, is_active = true },
     client = null
   ) {
     const executor = client || db;
+    const normalizedRoles = normalizeRoles(
+      Array.isArray(roles) && roles.length > 0 ? roles : role,
+      ROLES.AM
+    );
+    const primaryRole = getPrimaryRole(normalizedRoles, ROLES.AM);
     const query = `
-      INSERT INTO users (username, password_hash, full_name, department, role, is_active)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      INSERT INTO users (username, password_hash, full_name, department, role, roles, is_active)
+      VALUES ($1, $2, $3, $4, $5, $6::text[], $7)
       RETURNING ${SAFE_USER_COLUMNS}
     `;
     const result = await executor.query(query, [
@@ -141,7 +158,8 @@ class PostgresUserRepository extends UserRepository {
       password_hash,
       full_name,
       department || null,
-      role,
+      primaryRole,
+      normalizedRoles,
       is_active,
     ]);
     return new User(result.rows[0]);
@@ -149,7 +167,7 @@ class PostgresUserRepository extends UserRepository {
 
   async update(
     userId,
-    { full_name, department, role, is_active, password_hash },
+    { full_name, department, role, roles, is_active, password_hash },
     client = null
   ) {
     const executor = client || db;
@@ -164,9 +182,16 @@ class PostgresUserRepository extends UserRepository {
       params.push(department || null);
       fields.push(`department = $${params.length}`);
     }
-    if (role !== undefined) {
-      params.push(role);
+    if (roles !== undefined || role !== undefined) {
+      const normalizedRoles = normalizeRoles(
+        Array.isArray(roles) && roles.length > 0 ? roles : role,
+        ROLES.AM
+      );
+      const primaryRole = getPrimaryRole(normalizedRoles, ROLES.AM);
+      params.push(primaryRole);
       fields.push(`role = $${params.length}`);
+      params.push(normalizedRoles);
+      fields.push(`roles = $${params.length}::text[]`);
     }
     if (is_active !== undefined) {
       params.push(is_active);

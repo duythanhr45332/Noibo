@@ -11,7 +11,6 @@
     "migrate:down": "node scripts/migrate.js down",
     "migrate:create": "npx node-pg-migrate create --migrations-dir migrations",
     "seed": "node scripts/seed-admin.js",
-    "seed:pilot": "node scripts/seed-pilot.js",
     "gen:swagger": "node scripts/gen-swagger.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",

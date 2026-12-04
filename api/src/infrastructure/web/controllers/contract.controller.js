@@ -59,6 +59,7 @@ const scopeItemDraftSchema = z.object({
   target_mandays: z.coerce.number().min(0).default(0),
   estimated_mandays: z.coerce.number().min(0).default(0),
   handover_estimated_mandays: z.coerce.number().min(0).default(0),
+  start_date: z.string().nullable().optional(),
   due_date: z.string().nullable().optional(),
 });
 
@@ -84,7 +85,7 @@ const createContractSchema = z.object({
   fixed_cost_allocation: z.coerce.number().min(0).default(0),
   sales_commission_amount: z.coerce.number().min(0).default(0),
   risk_reserve_percent: z.coerce.number().min(0).max(100).default(25),
-  standard_manday_rate: z.coerce.number().min(100000).optional(),
+  standard_manday_rate: z.coerce.number().positive('Đơn giá 1 MD phải > 0').optional(),
   compression_ratio: z.coerce.number().min(0.1).max(2).default(0.8),
   vat_rate_percent: z.coerce.number().min(0).max(100).optional(),
   invoice_method: z.enum(['BY_INSTALLMENT', 'LUMP_SUM_ON_ACCEPTANCE']).default('BY_INSTALLMENT'),
@@ -111,7 +112,7 @@ const updateContractSchema = z.object({
   fixed_cost_allocation: z.coerce.number().min(0).optional(),
   sales_commission_amount: z.coerce.number().min(0).optional(),
   risk_reserve_percent: z.coerce.number().min(0).max(100).optional(),
-  standard_manday_rate: z.coerce.number().min(100000).optional(),
+  standard_manday_rate: z.coerce.number().positive('Đơn giá 1 MD phải > 0').optional(),
   vat_rate_percent: z.coerce.number().min(0).max(100).optional(),
   am_advance_amount: z.coerce.number().min(0).optional(),
   kickoff_checklist: z.record(z.string(), z.any()).optional(),
@@ -165,7 +166,7 @@ class ContractController {
           customerId: parsed.customer_id,
           ownerAmId: parsed.owner_am_id,
         },
-        { actorRole: req.user?.role }
+        { actorRole: req.user?.roles || req.user?.role }
       );
 
       return res.status(HttpStatus.OK).json({
@@ -183,7 +184,7 @@ class ContractController {
   async getById(req, res, next) {
     try {
       const data = await getContractDetailUseCase.execute(req.params.id, {
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
       });
 
       return res.status(HttpStatus.OK).json({
@@ -202,7 +203,7 @@ class ContractController {
       const payload = createContractSchema.parse(req.body);
       const created = await createContractUseCase.execute(payload, {
         actorId: req.user?.user_id || null,
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
       });
 
       return res.status(HttpStatus.CREATED).json({
@@ -234,7 +235,7 @@ class ContractController {
       const payload = updateContractSchema.parse(req.body);
       const updated = await updateContractUseCase.execute(req.params.id, payload, {
         actorId: req.user?.user_id || null,
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
       });
 
       return res.status(HttpStatus.OK).json({
@@ -349,6 +350,23 @@ class ContractController {
           success: false,
           data: null,
           errors: [{ field: 'target_mandays', message: 'Target không được vượt Limit của Mốc' }],
+          timestamp: new Date().toISOString(),
+        });
+      }
+      if (
+        payload.start_date &&
+        payload.due_date &&
+        String(payload.due_date).slice(0, 10) < String(payload.start_date).slice(0, 10)
+      ) {
+        return res.status(HttpStatus.BAD_REQUEST).json({
+          success: false,
+          data: null,
+          errors: [
+            {
+              field: 'due_date',
+              message: 'Hạn bàn giao (Đến ngày) không được nhỏ hơn Ngày bắt đầu của Mốc',
+            },
+          ],
           timestamp: new Date().toISOString(),
         });
       }

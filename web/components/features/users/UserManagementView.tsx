@@ -4,11 +4,12 @@ import * as React from "react"
 import Link from "next/link"
 import { FastLink } from "@/lib/fast-nav"
 import { useQueryClient } from "@tanstack/react-query"
-import { useForm } from "react-hook-form"
+import { Controller, useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import * as z from "zod"
 import {
   IconArrowLeft,
+  IconCheck,
   IconEdit,
   IconLock,
   IconLockOpen,
@@ -55,6 +56,7 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import { useAuth } from "@/components/providers/auth-provider"
+import { useWorkspaceRole } from "@/lib/hooks/use-workspace-data"
 import {
   useGetApiV1Users,
   usePatchApiV1UsersIdStatus,
@@ -75,6 +77,67 @@ const ROLE_BADGE_MAP: Record<SystemRole, { label: string; className: string }> =
   PM: { label: "PM", className: "bg-emerald-100 text-emerald-800 border-emerald-200" },
 }
 
+function getUserRolesList(u?: ApiUserItem | null): SystemRole[] {
+  if (!u) return ["AM"]
+  if (Array.isArray(u.roles) && u.roles.length > 0) {
+    const valid = u.roles.filter((r): r is SystemRole =>
+      ROLE_OPTIONS.includes(r as SystemRole)
+    )
+    if (valid.length > 0) return ROLE_OPTIONS.filter((r) => valid.includes(r))
+  }
+  const fallback = u.role as SystemRole | undefined
+  return fallback && ROLE_OPTIONS.includes(fallback) ? [fallback] : ["AM"]
+}
+
+function RoleMultiPicker({
+  value,
+  onChange,
+}: {
+  value: SystemRole[]
+  onChange: (next: SystemRole[]) => void
+}) {
+  const toggleRole = (role: SystemRole) => {
+    const exists = value.includes(role)
+    const rawNext = exists
+      ? value.filter((r) => r !== role)
+      : [...value, role]
+    const ordered = ROLE_OPTIONS.filter((r) => rawNext.includes(r))
+    onChange(ordered)
+  }
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      {ROLE_OPTIONS.map((r) => {
+        const selected = value.includes(r)
+        const meta = ROLE_BADGE_MAP[r]
+        return (
+          <button
+            key={r}
+            type="button"
+            onClick={() => toggleRole(r)}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-all ${
+              selected
+                ? `${meta.className} ring-1 ring-offset-1 ring-slate-300 shadow-2xs`
+                : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900"
+            }`}
+          >
+            <span
+              className={`inline-flex size-3.5 items-center justify-center rounded-xs border ${
+                selected
+                  ? "border-current/40 bg-white/20"
+                  : "border-slate-300 bg-white"
+              }`}
+            >
+              {selected && <IconCheck className="size-2.5" />}
+            </span>
+            <span>{meta.label}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 const createUserFormSchema = z.object({
   username: z
     .string()
@@ -85,13 +148,13 @@ const createUserFormSchema = z.object({
   password: z.string().min(6, "Mật khẩu tối thiểu 6 ký tự"),
   full_name: z.string().trim().min(2, "Họ tên tối thiểu 2 ký tự"),
   department: z.string().trim().max(150).optional(),
-  role: z.enum(ROLE_OPTIONS),
+  roles: z.array(z.enum(ROLE_OPTIONS)).min(1, "Vui lòng chọn ít nhất 1 vai trò"),
 })
 
 const editUserFormSchema = z.object({
   full_name: z.string().trim().min(2, "Họ tên tối thiểu 2 ký tự"),
   department: z.string().trim().max(150).optional(),
-  role: z.enum(ROLE_OPTIONS),
+  roles: z.array(z.enum(ROLE_OPTIONS)).min(1, "Vui lòng chọn ít nhất 1 vai trò"),
   new_password: z
     .string()
     .optional()
@@ -123,12 +186,8 @@ function extractApiError(err: unknown): {
 
 export function UserManagementView() {
   const queryClient = useQueryClient()
-  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth()
-
-  const canManageUsers =
-    isAuthenticated &&
-    (user?.role === "ADMIN" || user?.role === "BOD")
-  const isAdmin = isAuthenticated && user?.role === "ADMIN"
+  const { user, isAuthenticated, isLoading: isAuthLoading, refetchUser } = useAuth()
+  const { canManageUsers, isAdmin } = useWorkspaceRole()
 
   const [page, setPage] = React.useState(1)
   const [searchInput, setSearchInput] = React.useState("")
@@ -178,7 +237,7 @@ export function UserManagementView() {
       password: "",
       full_name: "",
       department: "",
-      role: "AM",
+      roles: ["AM"],
     },
   })
 
@@ -187,7 +246,7 @@ export function UserManagementView() {
     defaultValues: {
       full_name: "",
       department: "",
-      role: "AM",
+      roles: ["AM"],
       new_password: "",
     },
   })
@@ -197,7 +256,7 @@ export function UserManagementView() {
       editForm.reset({
         full_name: editingUser.full_name || "",
         department: editingUser.department || "",
-        role: (editingUser.role as SystemRole) || "AM",
+        roles: getUserRolesList(editingUser),
         new_password: "",
       })
     }
@@ -222,7 +281,8 @@ export function UserManagementView() {
           password: values.password,
           full_name: values.full_name.trim(),
           department: values.department?.trim() || null,
-          role: values.role,
+          role: values.roles[0],
+          roles: values.roles,
           is_active: true,
         },
       })
@@ -233,12 +293,13 @@ export function UserManagementView() {
     } catch (err) {
       const { fieldErrors, fallbackMessage } = extractApiError(err)
       fieldErrors.forEach((fe) => {
-        if (
+        if (fe.field === "role" || fe.field === "roles") {
+          createForm.setError("roles", { message: fe.message || fallbackMessage })
+        } else if (
           fe.field === "username" ||
           fe.field === "password" ||
           fe.field === "full_name" ||
-          fe.field === "department" ||
-          fe.field === "role"
+          fe.field === "department"
         ) {
           createForm.setError(fe.field, { message: fe.message || fallbackMessage })
         }
@@ -255,22 +316,27 @@ export function UserManagementView() {
         data: {
           full_name: values.full_name.trim(),
           department: values.department?.trim() || null,
-          role: values.role,
+          role: values.roles[0],
+          roles: values.roles,
           ...(isAdmin && values.new_password?.trim()
             ? { new_password: values.new_password.trim() }
             : {}),
         },
       })
       toast.success(`Đã cập nhật tài khoản "${editingUser.username}"`)
+      if (editingUser.user_id === user?.user_id) {
+        void refetchUser()
+      }
       setEditingUser(null)
       invalidateUsers()
     } catch (err) {
       const { fieldErrors, fallbackMessage } = extractApiError(err)
       fieldErrors.forEach((fe) => {
-        if (
+        if (fe.field === "role" || fe.field === "roles") {
+          editForm.setError("roles", { message: fe.message || fallbackMessage })
+        } else if (
           fe.field === "full_name" ||
           fe.field === "department" ||
-          fe.field === "role" ||
           fe.field === "new_password"
         ) {
           editForm.setError(fe.field, { message: fe.message || fallbackMessage })
@@ -381,7 +447,7 @@ export function UserManagementView() {
                 password: "",
                 full_name: "",
                 department: "",
-                role: "AM",
+                roles: ["AM"],
               })
               setCreateOpen(true)
             }}
@@ -498,11 +564,7 @@ export function UserManagementView() {
                   </TableRow>
                 ) : (
                   items.map((u) => {
-                    const roleKey = (u.role as SystemRole) || "AM"
-                    const badgeMeta = ROLE_BADGE_MAP[roleKey] || {
-                      label: u.role || "AM",
-                      className: "bg-slate-100 text-slate-800",
-                    }
+                    const userRoles = getUserRolesList(u)
                     const isSelf = u.user_id === user?.user_id
                     return (
                       <TableRow key={u.user_id}>
@@ -521,9 +583,23 @@ export function UserManagementView() {
                           {u.department || "—"}
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline" className={badgeMeta.className}>
-                            {badgeMeta.label}
-                          </Badge>
+                          <div className="flex flex-wrap gap-1.5">
+                            {userRoles.map((rk) => {
+                              const badgeMeta = ROLE_BADGE_MAP[rk] || {
+                                label: rk,
+                                className: "bg-slate-100 text-slate-800",
+                              }
+                              return (
+                                <Badge
+                                  key={rk}
+                                  variant="outline"
+                                  className={badgeMeta.className}
+                                >
+                                  {badgeMeta.label}
+                                </Badge>
+                              )
+                            })}
+                          </div>
                         </TableCell>
                         <TableCell>
                           {u.is_active ? (
@@ -666,39 +742,32 @@ export function UserManagementView() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Vai trò *</Label>
-                <Select
-                  value={createForm.watch("role")}
-                  onValueChange={(v) => createForm.setValue("role", v as SystemRole)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROLE_OPTIONS.map((r) => (
-                      <SelectItem key={r} value={r}>
-                        {ROLE_BADGE_MAP[r].label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {createForm.formState.errors.role && (
-                  <p className="text-xs text-red-600">
-                    {createForm.formState.errors.role.message}
-                  </p>
+            <div className="space-y-1.5">
+              <Label>Vai trò (có thể chọn nhiều quyền) *</Label>
+              <Controller
+                control={createForm.control}
+                name="roles"
+                render={({ field }) => (
+                  <RoleMultiPicker
+                    value={field.value || []}
+                    onChange={field.onChange}
+                  />
                 )}
-              </div>
+              />
+              {createForm.formState.errors.roles && (
+                <p className="text-xs text-red-600">
+                  {createForm.formState.errors.roles.message}
+                </p>
+              )}
+            </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="create-dept">Phòng ban / Nhóm</Label>
-                <Input
-                  id="create-dept"
-                  placeholder="Khối AM / Tech"
-                  {...createForm.register("department")}
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="create-dept">Phòng ban / Nhóm</Label>
+              <Input
+                id="create-dept"
+                placeholder="Khối AM / Tech"
+                {...createForm.register("department")}
+              />
             </div>
 
             <div className="space-y-1.5">
@@ -757,35 +826,28 @@ export function UserManagementView() {
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Vai trò *</Label>
-                <Select
-                  value={editForm.watch("role")}
-                  onValueChange={(v) => editForm.setValue("role", v as SystemRole)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {ROLE_OPTIONS.map((r) => (
-                      <SelectItem key={r} value={r}>
-                        {ROLE_BADGE_MAP[r].label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {editForm.formState.errors.role && (
-                  <p className="text-xs text-red-600">
-                    {editForm.formState.errors.role.message}
-                  </p>
+            <div className="space-y-1.5">
+              <Label>Vai trò (có thể chọn nhiều quyền) *</Label>
+              <Controller
+                control={editForm.control}
+                name="roles"
+                render={({ field }) => (
+                  <RoleMultiPicker
+                    value={field.value || []}
+                    onChange={field.onChange}
+                  />
                 )}
-              </div>
+              />
+              {editForm.formState.errors.roles && (
+                <p className="text-xs text-red-600">
+                  {editForm.formState.errors.roles.message}
+                </p>
+              )}
+            </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="edit-dept">Phòng ban / Nhóm</Label>
-                <Input id="edit-dept" {...editForm.register("department")} />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="edit-dept">Phòng ban / Nhóm</Label>
+              <Input id="edit-dept" {...editForm.register("department")} />
             </div>
 
             {isAdmin && (

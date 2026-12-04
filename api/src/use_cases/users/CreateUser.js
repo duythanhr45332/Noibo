@@ -1,7 +1,7 @@
 const bcrypt = require('bcrypt');
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { isValidRole } = require('../../domain/constants/roles');
+const { isValidRole, normalizeRoles, getPrimaryRole } = require('../../domain/constants/roles');
 
 class CreateUser {
   constructor({ userRepository, auditLogRepository, logger }) {
@@ -16,6 +16,7 @@ class CreateUser {
     full_name,
     department = null,
     role,
+    roles,
     is_active = true,
     actorId = null,
   }) {
@@ -24,13 +25,16 @@ class CreateUser {
       throw new ApiError(HttpStatus.BAD_REQUEST, 'Tên đăng nhập không được để trống', 'username');
     }
 
-    if (!isValidRole(role)) {
+    const rawRoles = Array.isArray(roles) && roles.length > 0 ? roles : role ? [role] : [];
+    if (rawRoles.length === 0 || rawRoles.some((r) => !isValidRole(r))) {
       throw new ApiError(
         HttpStatus.BAD_REQUEST,
         'Vai trò không hợp lệ (ADMIN, BOD, ACCOUNTANT, AM, PM)',
         'role'
       );
     }
+    const normalizedRoles = normalizeRoles(rawRoles);
+    const primaryRole = getPrimaryRole(normalizedRoles);
 
     const existing = await this.userRepository.findByUsername(normalizedUsername);
     if (existing) {
@@ -48,7 +52,8 @@ class CreateUser {
       password_hash,
       full_name: String(full_name || '').trim(),
       department: department ? String(department).trim() : null,
-      role,
+      role: primaryRole,
+      roles: normalizedRoles,
       is_active: Boolean(is_active),
     });
 
@@ -66,6 +71,7 @@ class CreateUser {
             full_name: safeCreated.full_name,
             department: safeCreated.department,
             role: safeCreated.role,
+            roles: safeCreated.roles || normalizedRoles,
             is_active: safeCreated.is_active,
           },
           changed_by: actorId,

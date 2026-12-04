@@ -67,7 +67,7 @@ class PostgresCustomerRepository extends CustomerRepository {
       SELECT
         c.*,
         COUNT(ct.contract_id)::int AS contract_count,
-        COALESCE(SUM(ct.base_contract_value + ct.approved_upsell_value), 0)::bigint AS total_contract_value
+        COALESCE(SUM(ct.base_contract_value + ct.approved_upsell_value), 0)::numeric(18,2) AS total_contract_value
       FROM customers c
       LEFT JOIN contracts ct
         ON ct.customer_id = c.customer_id
@@ -110,7 +110,7 @@ class PostgresCustomerRepository extends CustomerRepository {
       SELECT
         c.*,
         COUNT(ct.contract_id)::int AS contract_count,
-        COALESCE(SUM(ct.base_contract_value + ct.approved_upsell_value), 0)::bigint AS total_contract_value
+        COALESCE(SUM(ct.base_contract_value + ct.approved_upsell_value), 0)::numeric(18,2) AS total_contract_value
       FROM customers c
       LEFT JOIN contracts ct
         ON ct.customer_id = c.customer_id

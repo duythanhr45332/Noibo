@@ -131,7 +131,7 @@ export function AmExpensesView() {
     new Date().toISOString().slice(0, 10)
   )
   const [expScopeItemId, setExpScopeItemId] = React.useState("GENERAL")
-  const [expAmountVnd, setExpAmountVnd] = React.useState("180000")
+  const [expAmountVnd, setExpAmountVnd] = React.useState("")
   const [expDescription, setExpDescription] = React.useState("")
   const [expReceiptUrl, setExpReceiptUrl] = React.useState("")
   const [expReceiptName, setExpReceiptName] = React.useState("")
@@ -190,7 +190,7 @@ export function AmExpensesView() {
 
   const handleSaveAdvance = async () => {
     if (!editingAdvanceContract) return
-    const amt = Math.max(0, Math.round(Number(advanceDraftVnd) || 0))
+    const amt = Math.max(0, Number(Number(advanceDraftVnd || 0).toFixed(2)))
     if (!canQueryRealApi || !isUuidString(editingAdvanceContract.id)) {
       toast.error("Mã hợp đồng không hợp lệ")
       return
@@ -370,7 +370,7 @@ export function AmExpensesView() {
             Quỹ Tạm Ứng & Chi Phí Công Tác AM
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Sổ Tạm Ứng & Chi Phí Công Tác AM (Taxi, Ship Hợp đồng/Hóa đơn, Tiếp khách) — Tách biệt 100% với Quỹ Ngày Công & Thưởng 50/50
+            Sổ Tạm Ứng & Chi Phí Công Tác AM (Taxi, Ship Hợp đồng/Hóa đơn, Tiếp khách) — Tách biệt 100% với Quỹ Ngày Công Dự Án
           </p>
         </div>
 

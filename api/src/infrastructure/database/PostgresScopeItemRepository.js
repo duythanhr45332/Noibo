@@ -55,9 +55,9 @@ class PostgresScopeItemRepository {
           contract_id, code, title, module_name, description, owner_pic,
           sort_order, source, vat_category, amount_before_vat,
           limit_mandays, target_mandays, estimated_mandays, handover_estimated_mandays,
-          due_date
+          start_date, due_date
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, 'BASELINE', $8, $9, $10, $11, $12, $13, $14)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 'BASELINE', $8, $9, $10, $11, $12, $13, $14, $15)
         RETURNING *
       `,
       [
@@ -69,11 +69,12 @@ class PostgresScopeItemRepository {
         data.owner_pic || null,
         nextOrder,
         data.vat_category || 'NON_VAT',
-        Math.round(Number(data.amount_before_vat || 0)),
+        Number((Number(data.amount_before_vat || 0)).toFixed(2)),
         Number(data.limit_mandays || 0),
         Number(data.target_mandays || 0),
         Number(data.estimated_mandays || 0),
         Number(data.handover_estimated_mandays || 0),
+        data.start_date || null,
         data.due_date || null,
       ]
     );
@@ -94,6 +95,7 @@ class PostgresScopeItemRepository {
       'module_name',
       'description',
       'owner_pic',
+      'start_date',
       'due_date',
       'amount_before_vat',
       'vat_category',
@@ -596,7 +598,7 @@ class PostgresScopeItemRepository {
 
       const splitPct = Number(scope.kpi_bonus_split_percent ?? 50);
       const bonusMd = surplusMd > 0 ? Math.round(surplusMd * (splitPct / 100) * 100) / 100 : 0;
-      const bonusVnd = Math.round(bonusMd * Number(scope.standard_manday_rate || 2500000));
+      const bonusVnd = Number((bonusMd * Number(scope.standard_manday_rate || 2500000)).toFixed(2));
 
       // Kiểm tra các đợt thanh toán liên kết đã PAID hết chưa để mở khóa chi 50% thưởng ngay (Rule #5)
       const instRes = await client.query(
@@ -928,7 +930,7 @@ class PostgresScopeItemRepository {
 
       const splitPct = Number(scope.kpi_bonus_split_percent ?? 50);
       const bonusMd = Math.round(surplusMd * (splitPct / 100) * 100) / 100;
-      const bonusVnd = Math.round(bonusMd * Number(scope.standard_manday_rate || 2500000));
+      const bonusVnd = Number((bonusMd * Number(scope.standard_manday_rate || 2500000)).toFixed(2));
 
       const updatedRes = await client.query(
         `

@@ -146,6 +146,7 @@ export interface ScopeItem {
   supportMandays?: number // Cột riêng: Số Mandays Hỗ trợ 0đ (1:1, <= 1 MD Dev/mốc, không trừ vào Real hay thưởng 50/50)
 
   // Trạng thái & Lịch sử Log Mandays (Audit Log)
+  startDate?: string
   dueDate?: string
   lastCheckDate?: string // Ngày check Mandays gần nhất (để nhắc AM nếu quá 3-5 ngày chưa cập nhật)
   finishedAt?: string // Ngày bấm "Finish Milestone"
@@ -413,18 +414,20 @@ export function getEffectiveMandayRate(
 ): number {
   const baseVal = Number(contract.baseContractValue || 0)
   const riskPct = Math.min(100, Math.max(0, Number(contract.riskReservePercent || 0)))
-  const riskReserveAmount = Math.round((baseVal * riskPct) / 100)
+  const riskReserveAmount = roundMandays2((baseVal * riskPct) / 100)
   const baseCreditY = Math.max(
     0,
-    baseVal -
-      (Number(contract.fixedCostAllocation || 0) +
-        Number(contract.salesCommissionAmount || 0) +
-        riskReserveAmount)
+    roundMandays2(
+      baseVal -
+        (Number(contract.fixedCostAllocation || 0) +
+          Number(contract.salesCommissionAmount || 0) +
+          riskReserveAmount)
+    )
   )
-  const upsellCreditY = Math.round(
+  const upsellCreditY = roundMandays2(
     Number(contract.approvedUpsellValue || 0) * (1 - riskPct / 100)
   )
-  const totalCreditY = baseCreditY + upsellCreditY
+  const totalCreditY = roundMandays2(baseCreditY + upsellCreditY)
 
   const sumScopeLimits =
     precomputedScopeLimits !== undefined
@@ -440,7 +443,7 @@ export function getEffectiveMandayRate(
         Number(contract.upsellAddedMandays || 0)
 
   if (totalCreditY > 0 && effectiveLimit > 0) {
-    return Math.floor(totalCreditY / effectiveLimit)
+    return Number((totalCreditY / effectiveLimit).toFixed(2))
   }
   return Math.max(0, Number(contract.standardMandayRate || 0))
 }
@@ -539,7 +542,7 @@ export function getMilestoneFourMetrics(
       ? item.limitMandays
       : Math.max(
           item.estimatedMandays,
-          Math.round((item.estimatedMandays / totalEst) * contractTotalLimit)
+          roundMandays2((item.estimatedMandays / totalEst) * contractTotalLimit)
         )
 
   // 2. Target (Mục tiêu AM ép tiến độ cho Mốc, luôn <= Limit)
@@ -549,8 +552,8 @@ export function getMilestoneFourMetrics(
       : Math.min(
           limitMandays,
           Math.max(
-            1,
-            Math.round((item.estimatedMandays / totalEst) * contract.amTargetMandays)
+            0,
+            roundMandays2((item.estimatedMandays / totalEst) * contract.amTargetMandays)
           )
         )
 
@@ -585,21 +588,21 @@ export function getMilestoneFourMetrics(
     Math.min(100, Math.max(0, Number(contract.kpiBonusSplitPercent ?? 50))) / 100
 
   const surplusMandays = balanceVsLimitMandays
-  const surplusValueVnd = Math.round(surplusMandays * dynamicMandayRate)
+  const surplusValueVnd = roundMandays2(surplusMandays * dynamicMandayRate)
   const bonusSplit50Md =
     surplusMandays > 0 ? roundMandays2(surplusMandays * bonusSplitRatio) : 0
   const riskReserve50Md =
     surplusMandays > 0 ? roundMandays2(surplusMandays - bonusSplit50Md) : 0
   const computedBonusVnd =
-    surplusMandays > 0 ? Math.round(bonusSplit50Md * dynamicMandayRate) : 0
+    surplusMandays > 0 ? roundMandays2(bonusSplit50Md * dynamicMandayRate) : 0
   const teamBonus50Vnd =
     item.bonusPayoutStatus === "DISBURSED" &&
     item.bonusPaidAmountVnd !== undefined &&
     item.bonusPaidAmountVnd > 0
-      ? Math.round(item.bonusPaidAmountVnd)
+      ? roundMandays2(item.bonusPaidAmountVnd)
       : computedBonusVnd
   const riskBuffer50Vnd =
-    surplusMandays > 0 ? Math.round(riskReserve50Md * dynamicMandayRate) : 0
+    surplusMandays > 0 ? roundMandays2(riskReserve50Md * dynamicMandayRate) : 0
 
   // Tìm các Đợt thanh toán gắn với Mốc này (hỗ trợ cả 1-1, 1-N, N-1)
   const linkedInstallments = precomputedCtx
@@ -657,10 +660,10 @@ export function getMilestoneFourMetrics(
     linkedInstallments,
     isLinkedPaymentPaid,
     bonusUnlockStatus,
-    limitValueVnd: Math.round(limitMandays * dynamicMandayRate),
-    targetValueVnd: Math.round(targetMandays * dynamicMandayRate),
-    estimateValueVnd: Math.round(estimateMandays * dynamicMandayRate),
-    realValueVnd: Math.round(realMandays * dynamicMandayRate),
+    limitValueVnd: roundMandays2(limitMandays * dynamicMandayRate),
+    targetValueVnd: roundMandays2(targetMandays * dynamicMandayRate),
+    estimateValueVnd: roundMandays2(estimateMandays * dynamicMandayRate),
+    realValueVnd: roundMandays2(realMandays * dynamicMandayRate),
   }
 }
 
@@ -762,10 +765,10 @@ export function calculateTaxBreakdownFromItems(
       nonVatTotal += amt
     } else if (item.vatCategory === "VAT_8") {
       vat8Base += amt
-      vat8Tax += Math.round(amt * 0.08)
+      vat8Tax = roundMandays2(vat8Tax + amt * 0.08)
     } else if (item.vatCategory === "VAT_10") {
       vat10Base += amt
-      vat10Tax += Math.round(amt * 0.1)
+      vat10Tax = roundMandays2(vat10Tax + amt * 0.1)
     }
   })
 
@@ -791,18 +794,28 @@ export function calculateTaxBreakdownFromItems(
 export function calculateContractMetrics(contract: ContractProject) {
   const totalContractValue = contract.baseContractValue + contract.approvedUpsellValue
   const riskPct = Math.min(100, Math.max(0, Number(contract.riskReservePercent || 0)))
-  const riskReserveAmount = Math.round((contract.baseContractValue * riskPct) / 100)
+  const riskReserveAmount = Number(
+    ((contract.baseContractValue * riskPct) / 100).toFixed(4)
+  )
   const baseInternalCreditVnd = Math.max(
     0,
-    contract.baseContractValue -
-      (contract.fixedCostAllocation + contract.salesCommissionAmount + riskReserveAmount)
+    Number(
+      (
+        contract.baseContractValue -
+        (contract.fixedCostAllocation +
+          contract.salesCommissionAmount +
+          riskReserveAmount)
+      ).toFixed(4)
+    )
   )
   const milestoneCtx = buildMilestoneMetricsContext(contract)
   const effectiveMandayRate = milestoneCtx.dynamicMandayRate
-  const upsellInternalCreditVnd = Math.round(
+  const upsellInternalCreditVnd = roundMandays2(
     contract.approvedUpsellValue * (1 - riskPct / 100)
   )
-  const totalInternalCreditVnd = baseInternalCreditVnd + upsellInternalCreditVnd
+  const totalInternalCreditVnd = roundMandays2(
+    baseInternalCreditVnd + upsellInternalCreditVnd
+  )
 
   // Tổng hợp 4 chỉ số từ các Mốc bàn giao trong O(M) dùng chung milestoneCtx
   const milestoneMetricsList: Array<ReturnType<typeof getMilestoneFourMetrics>> = []
@@ -970,7 +983,7 @@ export function calculateContractMetrics(contract: ContractProject) {
 
   // Cơ chế Phân bổ thưởng dôi dư theo kpiBonusSplitPercent (mặc định 50/50) khớp Backend:
   const surplusMandays = roundMandays2(totalMaxMandays - effectiveRealMandays)
-  const surplusValueVnd = Math.round(surplusMandays * effectiveMandayRate)
+  const surplusValueVnd = roundMandays2(surplusMandays * effectiveMandayRate)
 
   // Tính Quỹ bù rủi ro & Thưởng tích lũy CHỈ từ các Mốc đã Finish (đồng bộ cho cả role PM khi rate = 0)
   let finishedMilestonesRiskPoolVnd = 0
@@ -1032,10 +1045,10 @@ export function calculateContractMetrics(contract: ContractProject) {
     ? roundMandays2(surplusMandays - bonusSplitMandays)
     : 0
   const kpiBonusAmountVnd = isProfitable
-    ? Math.round(bonusSplitMandays * effectiveMandayRate)
+    ? roundMandays2(bonusSplitMandays * effectiveMandayRate)
     : 0
   const maintenanceAndCompanyFundVnd = isProfitable
-    ? Math.round(riskReserveMandays * effectiveMandayRate)
+    ? roundMandays2(riskReserveMandays * effectiveMandayRate)
     : 0
   const overBudgetLossVnd = !isProfitable ? Math.abs(surplusValueVnd) : 0
   const remainingRiskReserveAfterLossVnd = Math.max(

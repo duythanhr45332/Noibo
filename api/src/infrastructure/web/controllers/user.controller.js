@@ -37,24 +37,37 @@ const listUsersQuerySchema = z.object({
     .transform((val) => (val === 'true' ? true : val === 'false' ? false : null)),
 });
 
-const createUserSchema = z.object({
-  username: z
-    .string()
-    .trim()
-    .min(3, 'Tên đăng nhập tối thiểu 3 ký tự')
-    .max(50, 'Tên đăng nhập tối đa 50 ký tự')
-    .regex(/^[a-zA-Z0-9._-]+$/, 'Tên đăng nhập chỉ chứa chữ cái, số, dấu chấm, gạch dưới, gạch nối'),
-  password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự').max(100, 'Mật khẩu tối đa 100 ký tự'),
-  full_name: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự').max(150, 'Họ tên tối đa 150 ký tự'),
-  department: z.string().trim().max(150, 'Phòng ban tối đa 150 ký tự').nullable().optional(),
-  role: z.enum(ALL_ROLES, { message: 'Vai trò phải thuộc ADMIN, BOD, ACCOUNTANT, AM hoặc PM' }),
-  is_active: z.boolean().optional().default(true),
-});
+const createUserSchema = z
+  .object({
+    username: z
+      .string()
+      .trim()
+      .min(3, 'Tên đăng nhập tối thiểu 3 ký tự')
+      .max(50, 'Tên đăng nhập tối đa 50 ký tự')
+      .regex(/^[a-zA-Z0-9._-]+$/, 'Tên đăng nhập chỉ chứa chữ cái, số, dấu chấm, gạch dưới, gạch nối'),
+    password: z.string().min(6, 'Mật khẩu tối thiểu 6 ký tự').max(100, 'Mật khẩu tối đa 100 ký tự'),
+    full_name: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự').max(150, 'Họ tên tối đa 150 ký tự'),
+    department: z.string().trim().max(150, 'Phòng ban tối đa 150 ký tự').nullable().optional(),
+    role: z.enum(ALL_ROLES, { message: 'Vai trò phải thuộc ADMIN, BOD, ACCOUNTANT, AM hoặc PM' }).optional(),
+    roles: z
+      .array(z.enum(ALL_ROLES, { message: 'Vai trò phải thuộc ADMIN, BOD, ACCOUNTANT, AM hoặc PM' }))
+      .min(1, 'Cần chọn ít nhất 1 vai trò')
+      .optional(),
+    is_active: z.boolean().optional().default(true),
+  })
+  .refine((data) => Boolean((data.roles && data.roles.length > 0) || data.role), {
+    message: 'Cần chọn ít nhất 1 vai trò',
+    path: ['roles'],
+  });
 
 const updateUserSchema = z.object({
   full_name: z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự').max(150).optional(),
   department: z.string().trim().max(150).nullable().optional(),
   role: z.enum(ALL_ROLES, { message: 'Vai trò không hợp lệ' }).optional(),
+  roles: z
+    .array(z.enum(ALL_ROLES, { message: 'Vai trò không hợp lệ' }))
+    .min(1, 'Cần chọn ít nhất 1 vai trò')
+    .optional(),
   new_password: z
     .string()
     .min(6, 'Mật khẩu đặt lại tối thiểu 6 ký tự')
@@ -168,7 +181,7 @@ class UserController {
       const updated = await updateUserUseCase.execute(req.params.id, {
         ...payload,
         actorId: req.user?.user_id || null,
-        actorRole: req.user?.role || null,
+        actorRole: req.user?.roles || req.user?.role || null,
       });
 
       return res.status(HttpStatus.OK).json({

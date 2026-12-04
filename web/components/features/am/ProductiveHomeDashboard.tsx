@@ -625,17 +625,26 @@ export function ProductiveHomeDashboard() {
             </div>
           </div>
 
-          {/* Ô 3: Quỹ Thưởng 50/50 & Đòn bẩy Hỗ trợ 0đ */}
+          {/* Ô 3: Dôi dư ngày công & Bằng chứng Hỗ trợ 0đ */}
           <div className="p-5 flex flex-col justify-between gap-3">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-semibold text-emerald-800">
-                  3. Quỹ thưởng 50/50 & Bằng chứng 0đ
+                  3. Dôi dư ngày công & Bằng chứng 0đ
                 </div>
-                <div className="text-2xl font-bold tabular-nums text-emerald-700 mt-1 tracking-tight">
-                  {roleView === "PM"
-                    ? `+${grandTotals.remainingMd} ngày dư`
-                    : `+${grandTotals.totalBonus50Md} ngày`}
+                <div
+                  className={cn(
+                    "text-2xl font-bold tabular-nums mt-1 tracking-tight",
+                    grandTotals.remainingMd < 0
+                      ? "text-red-600"
+                      : "text-emerald-700"
+                  )}
+                >
+                  {grandTotals.remainingMd > 0
+                    ? `Dư +${grandTotals.remainingMd} ngày`
+                    : grandTotals.remainingMd < 0
+                      ? `Vượt ${Math.abs(grandTotals.remainingMd)} ngày`
+                      : "0 ngày"}
                 </div>
               </div>
               <span className="rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-xs font-semibold tabular-nums">

@@ -29,6 +29,7 @@ import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { useAuth } from "@/components/providers/auth-provider"
 import { usePostApiV1FilesUpload } from "@/lib/api/generated/files/files"
+import { useGetApiV1CustomersId } from "@/lib/api/generated/customers/customers"
 import { useGetApiV1UsersOptions } from "@/lib/api/generated/users/users"
 import {
   useDeleteApiV1ContractsIdDocumentsDocId,
@@ -151,7 +152,7 @@ const EMPTY_CONTRACT_SHELL: ContractProject = {
   fixedCostAllocation: 0,
   salesCommissionAmount: 0,
   riskReservePercent: 0,
-  standardMandayRate: 2_500_000,
+  standardMandayRate: 0,
   initialMaxMandays: 0,
   upsellAddedMandays: 0,
   amTargetMandays: 0,
@@ -179,10 +180,11 @@ const EMPTY_CONTRACT_SHELL: ContractProject = {
 
 export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceViewProps = {}) {
   const queryClient = useQueryClient()
-  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth()
+  const { isAuthenticated, isLoading: isAuthLoading } = useAuth()
   const canQueryRealApi = isAuthenticated && !isAuthLoading
   const {
-    effectiveRole,
+    hasRole,
+    isBodOrAdmin,
     isPmRole,
     canConfirmAccountantOps: canConfirmBonusPayout,
   } = useWorkspaceRole()
@@ -209,7 +211,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const { openContractDetail, setActiveScreen, formatMoney } = useWorkspaceUi()
   const roleView: "AM" | "BOD" | "PM" = isPmRole
     ? "PM"
-    : effectiveRole === "BOD" || effectiveRole === "ADMIN"
+    : isBodOrAdmin
       ? "BOD"
       : "AM"
 
@@ -238,8 +240,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const resolveCrMutation = usePatchApiV1ChangeRequestsId()
   const closeContractMutation = usePostApiV1ContractsIdClose()
   const [approvingCrId, setApprovingCrId] = React.useState<string | null>(null)
-  const canApproveChangeRequest =
-    !isPmRole && effectiveRole !== "ACCOUNTANT"
+  const canApproveChangeRequest = hasRole("ADMIN", "BOD", "AM")
 
   const contracts = React.useMemo(() => {
     return (apiContractListQuery.data?.data?.items || []).map(
@@ -323,21 +324,34 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
     [contract]
   )
 
-  // 4 Tab chính trên trang Chi tiết dự án (tự reset theo effectiveId & tự ẩn billing với PM)
+  // 5 Tab chính trên trang Chi tiết dự án (tự reset theo effectiveId & tự ẩn billing với PM)
   const [tabState, setTabState] = React.useState<{
     contractId: string
-    tab: "milestones" | "crs" | "billing" | "docs"
+    tab: "milestones" | "crs" | "billing" | "docs" | "setup"
   }>({ contractId: effectiveId, tab: "milestones" })
   const rawActiveTab =
     tabState.contractId === effectiveId ? tabState.tab : "milestones"
   const activeTab =
     isPmRole && rawActiveTab === "billing" ? "milestones" : rawActiveTab
   const setActiveTab = React.useCallback(
-    (tab: "milestones" | "crs" | "billing" | "docs") => {
+    (tab: "milestones" | "crs" | "billing" | "docs" | "setup") => {
       setTabState({ contractId: effectiveId, tab })
     },
     [effectiveId]
   )
+
+  const setupCustomerDetailQuery = useGetApiV1CustomersId(
+    contract.customerId || "",
+    {
+      query: {
+        enabled:
+          canQueryRealApi &&
+          activeTab === "setup" &&
+          isUuidString(contract.customerId),
+      },
+    }
+  )
+  const setupCustomerDetail = setupCustomerDetailQuery.data?.data
 
   // Bộ lọc & Form tạo CR trong Tab 2 (Tổng hợp Phát sinh CR & Hỗ trợ 0đ)
   const [crTabFilter, setCrTabFilter] = React.useState<
@@ -399,6 +413,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const [editProjectOpen, setEditProjectOpen] = React.useState(false)
   const [editProjectName, setEditProjectName] = React.useState("")
   const [editProjectPmId, setEditProjectPmId] = React.useState("")
+  const [editProjectStartDate, setEditProjectStartDate] = React.useState("")
   const [editProjectEndDate, setEditProjectEndDate] = React.useState("")
   const [editProjectDriveUrl, setEditProjectDriveUrl] = React.useState("")
   const [editProjectCycleDays, setEditProjectCycleDays] = React.useState("7")
@@ -424,7 +439,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
   const [newScopeLimitMd, setNewScopeLimitMd] = React.useState("20")
   const [newScopeTargetMd, setNewScopeTargetMd] = React.useState("16")
   const [newScopeEstMd, setNewScopeEstMd] = React.useState("16")
-  const [newScopeDueDate, setNewScopeDueDate] = React.useState("2026-12-15")
+  const [newScopeStartDate, setNewScopeStartDate] = React.useState(
+    contract.startDate || ""
+  )
+  const [newScopeDueDate, setNewScopeDueDate] = React.useState(
+    contract.expectedEndDate || ""
+  )
   const [newScopePrice, setNewScopePrice] = React.useState("60000000")
   const [newScopeVat, setNewScopeVat] = React.useState<VatCategory>("NON_VAT")
 
@@ -438,6 +458,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
 
   const [editScopeMode, setEditScopeMode] = React.useState(false)
   const [editPic, setEditPic] = React.useState("")
+  const [editStartDate, setEditStartDate] = React.useState("")
   const [editDueDate, setEditDueDate] = React.useState("")
   const [editLimitMd, setEditLimitMd] = React.useState("")
   const [editTargetMd, setEditTargetMd] = React.useState("")
@@ -742,6 +763,9 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 ? contract.pmOwnerId
                 : matchedPm?.id || "__UNASSIGNED__"
             )
+            setEditProjectStartDate(
+              contract.startDate ? String(contract.startDate).slice(0, 10) : ""
+            )
             setEditProjectEndDate(
               contract.expectedEndDate
                 ? String(contract.expectedEndDate).slice(0, 10)
@@ -771,6 +795,14 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
               toast.error("Link Google Drive phải bắt đầu bằng https:// hoặc http://")
               return
             }
+            if (
+              editProjectStartDate &&
+              editProjectEndDate &&
+              editProjectEndDate < editProjectStartDate
+            ) {
+              toast.error("Hạn hoàn thành dự kiến phải lớn hơn hoặc bằng Ngày bắt đầu")
+              return
+            }
             try {
               await updateContractMutation.mutateAsync({
                 id: contract.id,
@@ -782,6 +814,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     isUuidString(editProjectPmId)
                       ? editProjectPmId
                       : null,
+                  start_date: editProjectStartDate.trim() || null,
                   end_date: editProjectEndDate.trim() || null,
                   drive_root_url: trimmedDrive || null,
                   check_cycle_days: parsedCycle,
@@ -897,7 +930,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
             setReopenModeOpen(false)
             setReopenReason("")
             setEditPic(item.ownerPic || contract.pmOwner)
-            setEditDueDate(item.dueDate || "2026-11-30")
+            setEditStartDate(item.startDate || "")
+            setEditDueDate(item.dueDate || "")
             setEditLimitMd(String(four.limitMandays))
             setEditTargetMd(String(four.targetMandays))
             setEditEstMd(String(four.estimateMandays))
@@ -941,6 +975,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
 
           const handleSaveScopeConfig = async () => {
             if (!activeScope || !isApiContract) return
+            if (editStartDate && editDueDate && editDueDate < editStartDate) {
+              toast.error("Đến ngày (Hạn bàn giao) không được nhỏ hơn Từ ngày của Mốc")
+              return
+            }
             const limitVal = Math.max(1, Number(editLimitMd) || 1)
             const targetVal = Math.max(1, Number(editTargetMd) || 1)
             const estVal = Math.max(0, Number(editEstMd) || 0)
@@ -950,11 +988,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 id: activeScope.id,
                 data: {
                   owner_pic: editPic.trim() || contract.pmOwner,
+                  start_date: editStartDate || null,
                   due_date: editDueDate || null,
-                  ...(user?.role === "ADMIN" || user?.role === "BOD"
-                    ? { limit_mandays: limitVal }
-                    : {}),
-                  ...(user?.role !== "PM" ? { target_mandays: targetVal } : {}),
+                  ...(isBodOrAdmin ? { limit_mandays: limitVal } : {}),
+                  ...(!isPmRole ? { target_mandays: targetVal } : {}),
                   estimated_mandays: estVal,
                   handover_estimated_mandays: 0,
                 },
@@ -979,6 +1016,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
               toast.error("Vui lòng nhập Tên mốc bàn giao")
               return
             }
+            if (newScopeStartDate && newScopeDueDate && newScopeDueDate < newScopeStartDate) {
+              toast.error("Đến ngày (Hạn bàn giao) không được nhỏ hơn Từ ngày của Mốc")
+              return
+            }
             const nextIdx = contract.scopeItems.length + 1
             const code = newScopeCode.trim() || `M${nextIdx}`
             const limitVal = Math.max(1, Number(newScopeLimitMd) || 15)
@@ -993,6 +1034,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                   code,
                   title: newScopeTitle.trim(),
                   owner_pic: effectiveNewScopePic.trim() || contract.pmOwner,
+                  start_date: newScopeStartDate || null,
                   due_date: newScopeDueDate || null,
                   amount_before_vat: priceVal,
                   vat_category: newScopeVat,
@@ -1096,10 +1138,13 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 )
                 const effectiveQuotedPrice =
                   Number(cr.quotedPriceVnd || 0) > 0
-                    ? Math.round(Number(cr.quotedPriceVnd))
-                    : Math.round(
-                      effectiveAllocMd * Math.max(100_000, getEffectiveMandayRate(contract))
-                    )
+                    ? Number(Number(cr.quotedPriceVnd).toFixed(2))
+                    : Number(
+                        (
+                          effectiveAllocMd *
+                          Math.max(0.01, getEffectiveMandayRate(contract))
+                        ).toFixed(2)
+                      )
 
                 setApprovingCrId(cr.id)
                 try {
@@ -1144,7 +1189,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                 if (!isApiContract || !isUuidString(cr.id)) return
                 const estVal = Math.max(0.5, Number(editCrEstMd) || 0)
                 const allocVal = Math.max(0.5, Number(editCrAllocMd) || estVal)
-                const quoteVal = Math.max(0, Math.round(Number(editCrQuoteVnd) || 0))
+                const quoteVal = Math.max(0, Number(Number(editCrQuoteVnd || 0).toFixed(2)))
                 if (cr.crType === "UPSELL" && quoteVal <= 0) {
                   toast.error("Giá báo khách (VNĐ) cho phụ lục thu phí phải lớn hơn 0")
                   return
@@ -1502,6 +1547,16 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                           badgeTone: "neutral" as const,
                           show: true,
                         },
+                        {
+                          id: "setup" as const,
+                          label: "Thông tin khởi tạo dự án",
+                          badge: `${kickoffReadyCount}/4`,
+                          badgeTone:
+                            kickoffReadyCount < 4
+                              ? ("amber" as const)
+                              : ("neutral" as const),
+                          show: true,
+                        },
                       ]
                         .filter((t) => t.show)
                         .map((tab) => {
@@ -1570,25 +1625,23 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             </div>
 
                             {roleView !== "PM" && (
-                              <>
-                                <div className="text-blue-100">
-                                  Quỹ dự phòng 50%:{" "}
-                                  <strong className="font-semibold text-white tabular-nums">
-                                    {metrics.cumulativeRiskReserveMd >= 0
-                                      ? `+${metrics.cumulativeRiskReserveMd} ngày`
-                                      : `${metrics.cumulativeRiskReserveMd} ngày`}
-                                  </strong>
-                                </div>
-
-                                <div className="text-blue-100">
-                                  Thưởng 50% đã mở khóa:{" "}
-                                  <strong className="font-semibold text-emerald-300 tabular-nums">
-                                    {metrics.unlockedBonusMd > 0
-                                      ? `+${metrics.unlockedBonusMd} ngày`
+                              <div className="text-blue-100">
+                                Dôi dư ngày công:{" "}
+                                <strong
+                                  className={cn(
+                                    "font-semibold tabular-nums",
+                                    metrics.surplusMandays < 0
+                                      ? "text-red-300"
+                                      : "text-emerald-300"
+                                  )}
+                                >
+                                  {metrics.surplusMandays > 0
+                                    ? `Dư +${metrics.surplusMandays} ngày`
+                                    : metrics.surplusMandays < 0
+                                      ? `Vượt ${Math.abs(metrics.surplusMandays)} ngày`
                                       : "0 ngày"}
-                                  </strong>
-                                </div>
-                              </>
+                                </strong>
+                              </div>
                             )}
 
                             <div className="text-blue-100">
@@ -1609,7 +1662,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                 <th className="py-3 px-3 font-medium">Mã</th>
                                 <th className="py-3 px-3 font-medium">Tên Mốc bàn giao</th>
                                 <th className="py-3 px-3 font-medium">Người phụ trách</th>
-                                <th className="py-3 px-3 font-medium">Hạn bàn giao</th>
+                                <th className="py-3 px-3 font-medium">Thời hạn (Từ → Đến)</th>
                                 <th className="py-3 px-3 text-right font-medium">
                                   Tiến độ Ngày công (Thực tiêu / Trần)
                                 </th>
@@ -1617,13 +1670,8 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   Hỗ trợ 0đ (1:1)
                                 </th>
                                 <th className="py-3 px-3 text-right font-medium">
-                                  Số dư Quỹ
+                                  Dôi dư / Vượt trần
                                 </th>
-                                {roleView !== "PM" && (
-                                  <th className="py-3 px-3 text-right font-medium">
-                                    Thưởng 50% (Cách B)
-                                  </th>
-                                )}
                                 <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
                                   Thao tác nhanh
                                 </th>
@@ -1726,9 +1774,22 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                       </div>
                                     </td>
 
-                                    {/* 5. Hạn bàn giao */}
+                                    {/* 5. Thời hạn Mốc (Từ ngày → Đến ngày) */}
                                     <td className="py-3.5 px-3 tabular-nums whitespace-nowrap text-slate-600">
-                                      {formatDateVi(scopeItem.dueDate)}
+                                      {scopeItem.startDate && scopeItem.dueDate ? (
+                                        <span className="text-xs">
+                                          {formatDateVi(scopeItem.startDate)} →{" "}
+                                          <strong className="font-medium text-slate-800">
+                                            {formatDateVi(scopeItem.dueDate)}
+                                          </strong>
+                                        </span>
+                                      ) : scopeItem.startDate ? (
+                                        <span className="text-xs">
+                                          Từ {formatDateVi(scopeItem.startDate)}
+                                        </span>
+                                      ) : (
+                                        formatDateVi(scopeItem.dueDate)
+                                      )}
                                     </td>
 
                                     {/* 6. Tiến độ Ngày công (Thực tiêu / Trần) */}
@@ -1805,45 +1866,14 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                         )}
                                       >
                                         {remainingMd > 0
-                                          ? `+${remainingMd} ngày`
-                                          : `${remainingMd} ngày`}
+                                          ? `Dư +${remainingMd} ngày`
+                                          : remainingMd < 0
+                                            ? `Vượt ${Math.abs(remainingMd)} ngày`
+                                            : "0 ngày"}
                                       </span>
                                     </td>
 
-                                    {/* 8. Thưởng 50% (Cách B) */}
-                                    {roleView !== "PM" && (
-                                      <td className="py-3.5 px-3 text-right tabular-nums">
-                                        {four.bonusUnlockStatus === "DISBURSED" ? (
-                                          <span className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-xs font-semibold text-white">
-                                            ✓ Đã thực chi (+{four.bonusSplit50Md} ngày)
-                                          </span>
-                                        ) : four.bonusUnlockStatus === "CLAWBACK_PENDING" ? (
-                                          <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 border border-amber-300">
-                                            ⚠ Cần đối trừ
-                                          </span>
-                                        ) : four.bonusUnlockStatus === "UNLOCKED" ? (
-                                          <span className="font-medium text-emerald-700">
-                                            +{four.bonusSplit50Md} ngày (Đủ ĐK chi)
-                                          </span>
-                                        ) : four.bonusUnlockStatus === "PENDING_PAYMENT" ? (
-                                          <span className="text-slate-600">
-                                            +{four.bonusSplit50Md} ngày (Chờ TT)
-                                          </span>
-                                        ) : four.bonusUnlockStatus === "OVER_LIMIT" ? (
-                                          <span className="font-medium text-red-600">
-                                            Trừ quỹ ({four.surplusMandays} ngày)
-                                          </span>
-                                        ) : (
-                                          <span className="text-slate-500">
-                                            {four.bonusSplit50Md > 0
-                                              ? `+${four.bonusSplit50Md} ngày`
-                                              : "0 ngày"}
-                                          </span>
-                                        )}
-                                      </td>
-                                    )}
-
-                                    {/* 9. Nút + Log MD 1-click ngay trên dòng Mốc */}
+                                    {/* 8. Nút + Log MD 1-click ngay trên dòng Mốc */}
                                     <td
                                       className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]"
                                       onClick={(e) => e.stopPropagation()}
@@ -2695,19 +2725,20 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
 
                           <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600">
                             <span>
-                              Quỹ dự phòng rủi ro 50%:{" "}
-                              <strong className="text-slate-900 tabular-nums">
-                                {metrics.cumulativeRiskReserveMd >= 0
-                                  ? `+${metrics.cumulativeRiskReserveMd} ngày`
-                                  : `${metrics.cumulativeRiskReserveMd} ngày`}
-                              </strong>
-                            </span>
-                            <span>
-                              Quỹ thưởng 50% đã mở khóa:{" "}
-                              <strong className="text-emerald-700 tabular-nums">
-                                {metrics.unlockedBonusMd > 0
-                                  ? `+${metrics.unlockedBonusMd} ngày`
-                                  : "0 ngày"}
+                              Dôi dư ngày công dự án:{" "}
+                              <strong
+                                className={cn(
+                                  "tabular-nums",
+                                  metrics.surplusMandays < 0
+                                    ? "text-red-600"
+                                    : "text-emerald-700"
+                                )}
+                              >
+                                {metrics.surplusMandays > 0
+                                  ? `Dư +${metrics.surplusMandays} ngày`
+                                  : metrics.surplusMandays < 0
+                                    ? `Vượt ${Math.abs(metrics.surplusMandays)} ngày`
+                                    : "0 ngày"}
                               </strong>
                             </span>
                             <span>
@@ -2958,6 +2989,539 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                         </div>
                       </div>
                     )}
+
+                    {/* ================================================================= */}
+                    {/* TAB 5: THÔNG TIN KHỞI TẠO DỰ ÁN (TỔNG HỢP BƯỚC 1 • 2 • 3)          */}
+                    {/* ================================================================= */}
+                    {activeTab === "setup" && (() => {
+                      const rawDto = apiContractDetailQuery.data?.data as
+                        | {
+                            fixed_cost_allocation?: number | null
+                            sales_commission_amount?: number | null
+                            risk_reserve_percent?: number | null
+                            compression_ratio?: number | null
+                          }
+                        | undefined
+                      const hasBodCostStructure =
+                        rawDto?.fixed_cost_allocation !== null &&
+                        rawDto?.fixed_cost_allocation !== undefined
+                      const firstAdvanceInst = contract.installments[0]
+                      const phaseBadgeLabel =
+                        contract.phase === "PRE_PROJECT"
+                          ? "Chuẩn bị (PRE_PROJECT)"
+                          : contract.phase === "IN_PROJECT"
+                            ? "Đang triển khai (IN_PROJECT)"
+                            : contract.phase === "POST_PROJECT"
+                              ? "Bàn giao / Nghiệm thu (POST_PROJECT)"
+                              : "Đã đóng sổ (CLOSED)"
+
+                      return (
+                        <div className="space-y-5">
+                          {/* Banner tổng quan & nút sửa nhanh */}
+                          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+                            <div className="px-5 py-4 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <h2 className="text-base font-semibold text-white">
+                                    Thông Tin Khởi Tạo Dự Án (Hồ Sơ Gốc Hợp Đồng)
+                                  </h2>
+                                  <span className="rounded-full bg-white/15 border border-white/25 px-2.5 py-0.5 text-xs font-semibold text-white">
+                                    {phaseBadgeLabel}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-blue-100/90 mt-1">
+                                  Toàn bộ thông số đã thiết lập lúc khởi tạo dự án: Hồ sơ &amp; Khách hàng, Cấu hình Tài chính &amp; Credit Y, Checklist Khởi động 4 điều kiện.
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {roleView !== "PM" && contract.phase !== "CLOSED" && (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={handleOpenEditProject}
+                                      className="h-8 text-xs gap-1.5 bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
+                                    >
+                                      <IconEdit className="size-3.5" />
+                                      Sửa thông tin chung &amp; Drive
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setVatRateDraft(String(contract.vatRatePercent ?? 0))
+                                        setVatModalOpen(true)
+                                      }}
+                                      className="h-8 text-xs gap-1.5 bg-white/95 text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
+                                    >
+                                      <IconReceipt className="size-3.5" />
+                                      Sửa thuế VAT ({contract.vatRatePercent ?? 0}%)
+                                    </Button>
+                                  </>
+                                )}
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setKickoffDrawerOpen(true)}
+                                  className="h-8 text-xs gap-1.5 bg-white/10 text-white border-white/30 hover:bg-white/20 font-semibold"
+                                >
+                                  <IconChecklist className="size-3.5" />
+                                  Hồ sơ khởi động ({kickoffReadyCount}/4)
+                                </Button>
+                              </div>
+                            </div>
+
+                            {/* KHỐI 1: HỒ SƠ HỢP ĐỒNG, KHÁCH HÀNG & LỘ TRÌNH */}
+                            <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
+                              <div className="lg:col-span-7 space-y-4">
+                                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                  1. Thông tin Hợp đồng, Nhân sự &amp; Lộ trình
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                                    <span className="text-[11px] text-slate-500 block">
+                                      Mã Hợp đồng
+                                    </span>
+                                    <strong className="font-mono text-sm text-slate-900 mt-0.5 block">
+                                      {contract.contractCode}
+                                    </strong>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                                    <span className="text-[11px] text-slate-500 block">
+                                      Tên dự án / Hợp đồng
+                                    </span>
+                                    <strong className="text-sm text-slate-900 mt-0.5 block">
+                                      {contract.projectName}
+                                    </strong>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                                    <span className="text-[11px] text-slate-500 block">
+                                      AM phụ trách &amp; PM Tổng
+                                    </span>
+                                    <div className="mt-1 space-y-0.5 text-slate-800">
+                                      <div>
+                                        AM: <strong>{contract.amOwner || "Chưa gán"}</strong>
+                                      </div>
+                                      <div>
+                                        PM tổng: <strong>{contract.pmOwner || "Chưa gán"}</strong>
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                                    <span className="text-[11px] text-slate-500 block">
+                                      Lộ trình &amp; Chu kỳ kiểm tra
+                                    </span>
+                                    <div className="mt-1 space-y-0.5 text-slate-800 tabular-nums">
+                                      <div>
+                                        Ngày ký: <strong>{formatDateVi(contract.signedDate)}</strong>
+                                      </div>
+                                      <div>
+                                        Triển khai:{" "}
+                                        <strong>
+                                          {formatDateVi(contract.startDate)} →{" "}
+                                          {formatDateVi(contract.expectedEndDate)}
+                                        </strong>
+                                      </div>
+                                      <div>
+                                        Chu kỳ check-in:{" "}
+                                        <strong>{contract.checkCycleDays || 7} ngày / lần</strong>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 flex flex-wrap items-center justify-between gap-2">
+                                  <div className="min-w-0 flex items-center gap-2">
+                                    <IconBrandGoogleDrive className="size-4 text-emerald-600 shrink-0" />
+                                    <div className="min-w-0">
+                                      <span className="text-[11px] text-slate-500 block">
+                                        Thư mục gốc Google Drive (3 folder chuẩn)
+                                      </span>
+                                      {contract.googleDriveUrl?.trim() ? (
+                                        <a
+                                          href={contract.googleDriveUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="font-mono text-xs text-primary hover:underline inline-flex items-center gap-1 break-all"
+                                        >
+                                          <span>{contract.googleDriveUrl}</span>
+                                          <IconExternalLink className="size-3 shrink-0" />
+                                        </a>
+                                      ) : (
+                                        <span className="text-amber-700 font-medium">
+                                          Chưa gắn link Google Drive
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {roleView !== "PM" &&
+                                    contract.phase !== "CLOSED" &&
+                                    !contract.googleDriveUrl?.trim() && (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={handleOpenEditProject}
+                                        className="h-7 text-[11px] border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                      >
+                                        Gắn link ngay
+                                      </Button>
+                                    )}
+                                </div>
+                              </div>
+
+                              {/* Thông tin Khách hàng & 2 Đầu mối */}
+                              <div className="lg:col-span-5 space-y-4">
+                                <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                  Khách hàng &amp; Đầu mối liên hệ
+                                </div>
+                                <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-3">
+                                  <div>
+                                    <span className="text-[11px] text-slate-500 block">
+                                      Khách hàng
+                                    </span>
+                                    <strong className="text-sm text-slate-900 mt-0.5 block">
+                                      {setupCustomerDetail?.name || contract.customerName || "—"}
+                                    </strong>
+                                    {setupCustomerDetail?.tax_code && (
+                                      <span className="text-[11px] font-mono text-slate-500">
+                                        MST: {setupCustomerDetail.tax_code}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200/80">
+                                    <div className="rounded-md border border-slate-200/80 bg-white p-2.5 space-y-0.5">
+                                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 block">
+                                        Đầu mối Kỹ thuật
+                                      </span>
+                                      <div className="font-semibold text-slate-900">
+                                        {setupCustomerDetail?.tech_contact?.name || "Chưa cập nhật"}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500">
+                                        {setupCustomerDetail?.tech_contact?.phone || "—"}
+                                      </div>
+                                      {setupCustomerDetail?.tech_contact?.email && (
+                                        <div className="text-[11px] text-slate-500 truncate">
+                                          {setupCustomerDetail.tech_contact.email}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="rounded-md border border-slate-200/80 bg-white p-2.5 space-y-0.5">
+                                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 block">
+                                        Đầu mối Kế toán
+                                      </span>
+                                      <div className="font-semibold text-slate-900">
+                                        {setupCustomerDetail?.accounting_contact?.name || "Chưa cập nhật"}
+                                      </div>
+                                      <div className="text-[11px] text-slate-500">
+                                        {setupCustomerDetail?.accounting_contact?.phone || "—"}
+                                      </div>
+                                      {setupCustomerDetail?.accounting_contact?.email && (
+                                        <div className="text-[11px] text-slate-500 truncate">
+                                          {setupCustomerDetail.accounting_contact.email}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* KHỐI 2: CẤU HÌNH TÀI CHÍNH, KHẤU TRỪ & CREDIT Y */}
+                          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                2. Cấu hình Tài chính, Credit Y &amp; 4 Chỉ Số Khởi Tạo
+                              </div>
+                              {roleView !== "PM" && (
+                                <span className="rounded-md bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
+                                  VAT áp dụng: <strong>{contract.vatRatePercent ?? 0}%</strong> • Xuất HĐ:{" "}
+                                  <strong>
+                                    {contract.invoiceMethod === "LUMP_SUM_ON_ACCEPTANCE"
+                                      ? "Gộp khi nghiệm thu"
+                                      : "Theo từng đợt thanh toán"}
+                                  </strong>
+                                </span>
+                              )}
+                            </div>
+
+                            {roleView !== "PM" ? (
+                              <>
+                                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                                    <span className="text-[11px] text-slate-500 block">
+                                      Tổng giá trị HĐ (gồm VAT)
+                                    </span>
+                                    <strong className="text-base font-bold text-slate-900 tabular-nums mt-1 block">
+                                      {formatMoney(metrics.totalContractValue)}
+                                    </strong>
+                                    <span className="text-[11px] text-slate-500 tabular-nums">
+                                      Gốc: {formatMoney(contract.baseContractValue)}
+                                      {contract.approvedUpsellValue > 0
+                                        ? ` + Upsell ${formatMoney(contract.approvedUpsellValue)}`
+                                        : ""}
+                                    </span>
+                                  </div>
+
+                                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3.5">
+                                    <span className="text-[11px] text-emerald-800 font-medium block">
+                                      Ngân sách Tín dụng thực cấp (Credit Y)
+                                    </span>
+                                    <strong className="text-base font-bold text-emerald-800 tabular-nums mt-1 block">
+                                      {formatMoney(metrics.totalInternalCreditVnd)}
+                                    </strong>
+                                    <span className="text-[11px] text-emerald-700/80 tabular-nums">
+                                      HĐ gốc: {formatMoney(metrics.baseInternalCreditVnd)}
+                                    </span>
+                                  </div>
+
+                                  <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                                    <span className="text-[11px] text-slate-500 block">
+                                      Đơn giá 1 MD động
+                                    </span>
+                                    <strong className="text-base font-bold text-slate-900 tabular-nums mt-1 block">
+                                      {metrics.effectiveMandayRate > 0
+                                        ? `${formatMoney(metrics.effectiveMandayRate)} / MD`
+                                        : "Chưa tính"}
+                                    </strong>
+                                    <span className="text-[11px] text-slate-500 tabular-nums">
+                                      Credit Y ÷ {metrics.totalMaxMandays} MD trần
+                                    </span>
+                                  </div>
+
+                                  <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5">
+                                    <span className="text-[11px] text-blue-900 font-medium block">
+                                      Tổng 4 chỉ số Ngày công
+                                    </span>
+                                    <strong className="text-base font-bold text-blue-950 tabular-nums mt-1 block">
+                                      {metrics.totalMaxMandays} MD trần
+                                    </strong>
+                                    <span className="text-[11px] text-blue-800/80 tabular-nums">
+                                      Target: {metrics.effectiveTargetMandays} • Est: {metrics.effectiveEstimateMandays} • Real: {metrics.effectiveRealMandays}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                                  <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 flex items-center justify-between">
+                                    <span className="text-slate-600">
+                                      Quỹ rủi ro{" "}
+                                      {hasBodCostStructure
+                                        ? `(${contract.riskReservePercent ?? 0}%)`
+                                        : ""}
+                                    </span>
+                                    <strong className="tabular-nums text-slate-900">
+                                      {hasBodCostStructure
+                                        ? formatMoney(metrics.riskReserveAmount)
+                                        : "Bảo mật BOD"}
+                                    </strong>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 flex items-center justify-between">
+                                    <span className="text-slate-600">Chi phí cố định</span>
+                                    <strong className="tabular-nums text-slate-900">
+                                      {hasBodCostStructure
+                                        ? formatMoney(contract.fixedCostAllocation)
+                                        : "Bảo mật BOD"}
+                                    </strong>
+                                  </div>
+                                  <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 flex items-center justify-between">
+                                    <span className="text-slate-600">Hoa hồng Sale</span>
+                                    <strong className="tabular-nums text-slate-900">
+                                      {hasBodCostStructure
+                                        ? formatMoney(contract.salesCommissionAmount)
+                                        : "Bảo mật BOD"}
+                                    </strong>
+                                  </div>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5">
+                                  <span className="text-[11px] text-blue-900 font-medium block">
+                                    Mục tiêu AM giao (Target)
+                                  </span>
+                                  <strong className="text-base font-bold text-blue-950 tabular-nums mt-1 block">
+                                    {metrics.effectiveTargetMandays} ngày
+                                  </strong>
+                                </div>
+                                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                                  <span className="text-[11px] text-slate-500 block">
+                                    Tổng PM ước tính (Estimate)
+                                  </span>
+                                  <strong className="text-base font-bold text-slate-900 tabular-nums mt-1 block">
+                                    {metrics.effectiveEstimateMandays} ngày
+                                  </strong>
+                                </div>
+                                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
+                                  <span className="text-[11px] text-slate-500 block">
+                                    Thực tế đã tiêu (Real)
+                                  </span>
+                                  <strong className="text-base font-bold text-slate-900 tabular-nums mt-1 block">
+                                    {metrics.effectiveRealMandays} ngày
+                                  </strong>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* KHỐI 3: CHECKLIST KHỞI ĐỘNG 4 ĐIỀU KIỆN & TẠM ỨNG ĐỢT 1 */}
+                          <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                                3. Hồ sơ Khởi động (4 Điều kiện Pre-Kickoff) &amp; Tạm ứng Đợt 1
+                              </div>
+                              <span
+                                className={cn(
+                                  "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                                  kickoffReadyCount === 4
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-amber-50 text-amber-800 border border-amber-200"
+                                )}
+                              >
+                                Đạt {kickoffReadyCount}/4 điều kiện
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                              {[
+                                {
+                                  title: "1. Google Drive (3 thư mục)",
+                                  ready: kickoffEval.isDriveReady,
+                                  detail: contract.googleDriveUrl?.trim()
+                                    ? "Đã gắn thư mục gốc Drive"
+                                    : "Chưa gắn link Drive",
+                                  onFix:
+                                    roleView !== "PM" && contract.phase !== "CLOSED"
+                                      ? handleOpenEditProject
+                                      : undefined,
+                                },
+                                {
+                                  title: "2. Phạm vi & Mốc bàn giao",
+                                  ready: kickoffEval.isProjectDocReady,
+                                  detail: `${contract.scopeItems.length} Mốc bàn giao đã thiết lập`,
+                                  onFix:
+                                    contract.phase !== "CLOSED"
+                                      ? () => setActiveTab("milestones")
+                                      : undefined,
+                                },
+                                {
+                                  title: "3. Lộ trình & Lịch Kick-off",
+                                  ready: kickoffEval.isTimelineReady,
+                                  detail: `${formatDateVi(contract.startDate)} → ${formatDateVi(contract.expectedEndDate)}`,
+                                  onFix:
+                                    roleView !== "PM" && contract.phase !== "CLOSED"
+                                      ? handleOpenEditProject
+                                      : undefined,
+                                },
+                                {
+                                  title: "4. PM ước tính Bàn giao",
+                                  ready: kickoffEval.isHandoverEstimateReady,
+                                  detail: `Tổng Estimate: ${metrics.effectiveEstimateMandays} ngày`,
+                                  onFix:
+                                    contract.phase !== "CLOSED"
+                                      ? () => {
+                                          setActiveTab("milestones")
+                                          const firstScope = contract.scopeItems[0]
+                                          if (firstScope) {
+                                            handleOpenScopeDrawer(firstScope)
+                                            setEditScopeMode(true)
+                                          }
+                                        }
+                                      : undefined,
+                                },
+                              ].map((cond) => (
+                                <div
+                                  key={cond.title}
+                                  className={cn(
+                                    "rounded-lg border p-3 flex flex-col justify-between gap-2",
+                                    cond.ready
+                                      ? "border-emerald-200/80 bg-emerald-50/40"
+                                      : "border-amber-200 bg-amber-50/40"
+                                  )}
+                                >
+                                  <div className="space-y-1">
+                                    <div className="flex items-center justify-between gap-1.5">
+                                      <span className="font-semibold text-slate-900">
+                                        {cond.title}
+                                      </span>
+                                      <span
+                                        className={cn(
+                                          "rounded px-1.5 py-0.5 text-[10px] font-semibold shrink-0",
+                                          cond.ready
+                                            ? "bg-emerald-100 text-emerald-700"
+                                            : "bg-amber-100 text-amber-800"
+                                        )}
+                                      >
+                                        {cond.ready ? "Đạt" : "Còn thiếu"}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] text-slate-600">
+                                      {cond.detail}
+                                    </div>
+                                  </div>
+                                  {!cond.ready && cond.onFix && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={cond.onFix}
+                                      className="h-7 text-[11px] w-full border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+                                    >
+                                      Bổ sung ngay
+                                    </Button>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+
+                            {roleView !== "PM" && firstAdvanceInst && (
+                              <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                                <div className="space-y-0.5">
+                                  <div className="font-semibold text-slate-900">
+                                    Khoản tạm ứng mở khóa dự án ({firstAdvanceInst.name})
+                                  </div>
+                                  <div className="text-[11px] text-slate-600 tabular-nums">
+                                    Tỷ lệ: <strong>{firstAdvanceInst.percentage}%</strong> • Giá trị:{" "}
+                                    <strong>{formatMoney(firstAdvanceInst.amount)}</strong> • Hạn:{" "}
+                                    <strong>{formatDateVi(firstAdvanceInst.dueDate)}</strong>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={cn(
+                                      "rounded-md px-2.5 py-1 text-xs font-semibold",
+                                      metrics.isFirstInstallmentPaid
+                                        ? "bg-emerald-100 text-emerald-800"
+                                        : "bg-amber-100 text-amber-800"
+                                    )}
+                                  >
+                                    {metrics.isFirstInstallmentPaid
+                                      ? `✓ Đã thu tiền (${formatDateVi(firstAdvanceInst.paidDate, "PAID")})`
+                                      : "Chưa thu tiền"}
+                                  </span>
+                                  {!metrics.isFirstInstallmentPaid && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => setActiveTab("billing")}
+                                      className="h-7 text-xs"
+                                    >
+                                      Mở Tab Thanh toán →
+                                    </Button>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })()}
                   </div>
 
                   {/* ===================================================================== */}
@@ -3018,8 +3582,14 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   {activeScope.title}
                                 </SheetTitle>
                                 <SheetDescription className="text-sm text-slate-600 mt-0.5">
-                                  Người phụ trách: <strong className="text-slate-900">{picName}</strong> • Hạn bàn giao:{" "}
-                                  <strong className="text-slate-900">{formatDateVi(activeScope.dueDate, "Chưa gán")}</strong>
+                                  Người phụ trách: <strong className="text-slate-900">{picName}</strong> • Thời hạn:{" "}
+                                  <strong className="text-slate-900">
+                                    {activeScope.startDate && activeScope.dueDate
+                                      ? `${formatDateVi(activeScope.startDate)} → ${formatDateVi(activeScope.dueDate)}`
+                                      : activeScope.startDate
+                                        ? `Từ ${formatDateVi(activeScope.startDate)}`
+                                        : formatDateVi(activeScope.dueDate, "Chưa gán")}
+                                  </strong>
                                 </SheetDescription>
                               </SheetHeader>
 
@@ -3065,118 +3635,33 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                               </div>
 
                               {/* CỘT RIÊNG: HỖ TRỢ 0Đ THEO MỐC */}
-                              <div className="rounded-lg border border-blue-200/80 bg-blue-50/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <div>
+                              <div className="rounded-lg border border-blue-200/80 bg-blue-50/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="font-semibold text-blue-950">
-                                    Hỗ trợ 0đ (Cột riêng • Tỉ lệ 1:1):
-                                  </span>{" "}
-                                  <span className="text-blue-800">
-                                    Không trừ vào Thực tế tiêu (Real) / thưởng 50/50
+                                    Hỗ trợ 0đ (1:1)
+                                  </span>
+                                  <span className="text-blue-700/80">
+                                    • Tách cột riêng, không trừ vào Thực tế tiêu
                                   </span>
                                 </div>
-                                <span className="font-mono font-bold text-blue-900 whitespace-nowrap">
-                                  {usedFreeOnScope} / {FREE_SUPPORT_MAX_MD_PER_MILESTONE} ngày
-                                  (Còn {remainingFreeOnScope}d)
+                                <span className="inline-flex items-center gap-1.5 rounded-md bg-white/90 border border-blue-200 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-900 whitespace-nowrap tabular-nums">
+                                  <span>
+                                    {usedFreeOnScope} / {FREE_SUPPORT_MAX_MD_PER_MILESTONE} ngày
+                                  </span>
+                                  <span className="text-blue-400">•</span>
+                                  <span className="text-blue-700">
+                                    Còn {remainingFreeOnScope} ngày
+                                  </span>
                                 </span>
                               </div>
 
-                              {/* QUỸ THƯỞNG 50% & BƯỚC XÁC NHẬN THỰC CHI (CÁCH B) */}
-                              {roleView !== "PM" && four.surplusMandays > 0 && (
-                                <div
-                                  className={cn(
-                                    "rounded-lg border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs",
-                                    four.bonusUnlockStatus === "DISBURSED"
-                                      ? "border-emerald-300 bg-emerald-50/80 text-emerald-950"
-                                      : four.bonusUnlockStatus === "CLAWBACK_PENDING"
-                                        ? "border-amber-300 bg-amber-50 text-amber-950"
-                                        : four.bonusUnlockStatus === "UNLOCKED"
-                                          ? "border-emerald-200 bg-emerald-50/50 text-slate-900"
-                                          : "border-slate-200 bg-slate-50 text-slate-700"
-                                  )}
-                                >
-                                  <div>
-                                    <span className="font-semibold">
-                                      Quỹ thưởng 50% Mốc {activeScope.code} (+{four.bonusSplit50Md} ngày):
-                                    </span>{" "}
-                                    {four.bonusUnlockStatus === "DISBURSED" ? (
-                                      <span className="font-semibold text-emerald-800">
-                                        Đã thực chi
-                                        {activeScope.bonusDisbursedAt
-                                          ? ` ngày ${formatDateVi(activeScope.bonusDisbursedAt)}`
-                                          : ""}
-                                      </span>
-                                    ) : four.bonusUnlockStatus === "CLAWBACK_PENDING" ? (
-                                      <span className="font-semibold text-amber-900">
-                                        ⚠ Mốc bị Reopen sau khi chi thưởng — Cần đối trừ khi Finish lại
-                                      </span>
-                                    ) : four.bonusUnlockStatus === "UNLOCKED" ? (
-                                      <span className="text-emerald-700 font-medium">
-                                        Đã mở khóa (Mốc Finish & Đợt TT đã PAID) • Chờ xác nhận thực chi
-                                      </span>
-                                    ) : four.bonusUnlockStatus === "PENDING_PAYMENT" ? (
-                                      <span className="text-amber-800 font-medium">
-                                        {unpaidLinkedInstallments.length > 0
-                                          ? `Mốc đã Finish • Chờ khách thanh toán: ${unpaidLinkedInstallments
-                                            .map((i) => i.name.split("(")[0].trim())
-                                            .join(", ")}`
-                                          : "Mốc đã Finish • Chờ thu đủ công nợ các Đợt thanh toán hợp đồng"}
-                                      </span>
-                                    ) : (
-                                      <span>Chờ hoàn thành Mốc & khách thanh toán Đợt liên kết</span>
-                                    )}
-                                  </div>
-
-                                  {four.bonusUnlockStatus === "UNLOCKED" && (
-                                    <Button
-                                      size="sm"
-                                      disabled={
-                                        !canConfirmBonusPayout ||
-                                        disburseBonusMutation.isPending
-                                      }
-                                      title={
-                                        canConfirmBonusPayout
-                                          ? "Kế toán/BOD xác nhận đã chuyển khoản thực chi thưởng 50%"
-                                          : "Chỉ Kế toán / BOD / Admin được xác nhận thực chi"
-                                      }
-                                      onClick={async () => {
-                                        try {
-                                          await disburseBonusMutation.mutateAsync({
-                                            id: activeScope.id,
-                                            data: {
-                                              note: `Xác nhận đã thực chi thưởng 50% mốc ${activeScope.code}`,
-                                            },
-                                          })
-                                          invalidateCurrentContract()
-                                          toast.success(
-                                            `Đã xác nhận thực chi thưởng 50% cho ${activeScope.code}!`
-                                          )
-                                        } catch (err) {
-                                          const axiosErr = err as {
-                                            response?: {
-                                              data?: { errors?: Array<{ message?: string }> }
-                                            }
-                                          }
-                                          toast.error(
-                                            axiosErr?.response?.data?.errors?.[0]?.message ||
-                                            "Không thể xác nhận thực chi thưởng"
-                                          )
-                                        }
-                                      }}
-                                      className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
-                                    >
-                                      ✓ Xác nhận Đã thực chi 50%
-                                    </Button>
-                                  )}
-                                </div>
-                              )}
-
-                              {/* CÁC NÚT HÀNH ĐỘNG CHÍNH */}
+                              {/* CÁC NÚT HÀNH ĐỘNG CHÍNH (Lưới 2x2 cân đối, không rớt nút lẻ) */}
                               {contract.phase === "PRE_PROJECT" && (
                                 <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
                                   Dự án đang ở giai đoạn <strong>Chuẩn bị (PRE_PROJECT)</strong>. Vui lòng hoàn tất 4/4 Checklist & nhấn <strong>Start Dự Án</strong> trước khi Log Mandays hoặc Finish Mốc.
                                 </div>
                               )}
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <Button
                                   size="sm"
                                   disabled={
@@ -3185,10 +3670,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     isFinished
                                   }
                                   onClick={() => setLogModeOpen(!logModeOpen)}
-                                  className="h-9 px-3.5 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white gap-1.5"
+                                  className="h-9 w-full justify-center px-3 text-xs font-medium bg-slate-900 hover:bg-slate-800 text-white gap-1.5"
                                 >
-                                  <IconPlus className="size-3.5" />
-                                  Cập nhật ngày công định kỳ
+                                  <IconPlus className="size-3.5 shrink-0" />
+                                  <span>Cập nhật ngày công</span>
                                 </Button>
 
                                 {!isFinished ? (
@@ -3223,10 +3708,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                         )
                                       }
                                     }}
-                                    className="h-9 px-3.5 text-xs border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 gap-1.5 font-semibold"
+                                    className="h-9 w-full justify-center px-3 text-xs border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 gap-1.5 font-semibold"
                                   >
-                                    <IconCheck className="size-3.5" />
-                                    Chốt hoàn thành Mốc (Chia 50/50)
+                                    <IconCheck className="size-3.5 shrink-0" />
+                                    <span>Chốt hoàn thành Mốc</span>
                                   </Button>
                                 ) : (
                                   contract.phase !== "CLOSED" &&
@@ -3235,10 +3720,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                       size="sm"
                                       variant="outline"
                                       onClick={() => setReopenModeOpen(!reopenModeOpen)}
-                                      className="h-9 px-3.5 text-xs border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 gap-1.5 font-semibold"
+                                      className="h-9 w-full justify-center px-3 text-xs border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 gap-1.5 font-semibold"
                                     >
-                                      <IconRefresh className="size-3.5" />
-                                      Mở lại Mốc (Reopen)
+                                      <IconRefresh className="size-3.5 shrink-0" />
+                                      <span>Mở lại Mốc (Reopen)</span>
                                     </Button>
                                   )
                                 )}
@@ -3251,10 +3736,10 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     contract.phase === "CLOSED"
                                   }
                                   onClick={() => setAddCrMode(!addCrMode)}
-                                  className="h-9 px-3.5 text-xs border-slate-200 text-slate-700 hover:bg-slate-50 gap-1.5"
+                                  className="h-9 w-full justify-center px-3 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-50 gap-1.5"
                                 >
-                                  <IconPlus className="size-3.5" />
-                                  Phát sinh / Hỗ trợ 0đ
+                                  <IconPlus className="size-3.5 shrink-0" />
+                                  <span>Phát sinh / Hỗ trợ 0đ</span>
                                 </Button>
 
                                 {contract.phase !== "CLOSED" && (
@@ -3262,9 +3747,12 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     size="sm"
                                     variant="outline"
                                     onClick={() => setEditScopeMode(!editScopeMode)}
-                                    className="h-9 px-3 text-xs border-slate-200 text-slate-700 hover:bg-slate-50 sm:ml-auto"
+                                    className="h-9 w-full justify-center px-3 text-xs border-slate-200 bg-white text-slate-700 hover:bg-slate-50 gap-1.5"
                                   >
-                                    {editScopeMode ? "Đóng sửa chỉ số" : "Sửa 4 chỉ số Mốc"}
+                                    <IconEdit className="size-3.5 shrink-0" />
+                                    <span>
+                                      {editScopeMode ? "Đóng sửa chỉ số" : "Sửa 4 chỉ số Mốc"}
+                                    </span>
                                   </Button>
                                 )}
                               </div>
@@ -3343,7 +3831,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     Cập nhật Cấu hình & 4 Chỉ Số Mốc ({activeScope.code})
                                   </div>
                                   <div className="grid grid-cols-2 gap-3 text-xs">
-                                    <div>
+                                    <div className="col-span-2">
                                       <Label className="text-xs text-slate-600">Người phụ trách</Label>
                                       <Select value={editPic} onValueChange={setEditPic}>
                                         <SelectTrigger className="h-9 text-sm bg-white mt-1">
@@ -3359,7 +3847,16 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                       </Select>
                                     </div>
                                     <div>
-                                      <Label className="text-xs text-slate-600">Hạn bàn giao</Label>
+                                      <Label className="text-xs text-slate-600">Từ ngày (Bắt đầu)</Label>
+                                      <Input
+                                        type="date"
+                                        value={editStartDate}
+                                        onChange={(e) => setEditStartDate(e.target.value)}
+                                        className="h-9 text-sm bg-white mt-1"
+                                      />
+                                    </div>
+                                    <div>
+                                      <Label className="text-xs text-slate-600">Đến ngày (Hạn bàn giao)</Label>
                                       <Input
                                         type="date"
                                         value={editDueDate}
@@ -3592,52 +4089,37 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                 </div>
                               )}
 
-                              {/* CƠ CHẾ QUYẾT TOÁN 50/50 LUÂN CHUYỂN CỦA MỐC NÀY (CÁCH B) */}
+                              {/* DÔI DƯ NGÀY CÔNG CỦA MỐC */}
                               {roleView !== "PM" && (
                                 <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-sm font-bold text-slate-900">
-                                      Cơ chế Quỹ Thưởng & Dự Phòng 50/50
-                                    </span>
-                                    <span className="font-mono text-xs font-bold text-slate-700 whitespace-nowrap">
-                                      Dôi dư Mốc:{" "}
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                      <div className="text-sm font-bold text-slate-900">
+                                        Dôi dư ngày công Mốc {activeScope.code}
+                                      </div>
+                                      <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                                        Trần {four.limitMandays} ngày − Thực tế {four.realMandays} ngày
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={cn(
+                                        "rounded-lg border px-3 py-1.5 font-mono text-sm font-bold tabular-nums whitespace-nowrap",
+                                        four.surplusMandays > 0
+                                          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                                          : four.surplusMandays < 0
+                                            ? "border-red-200 bg-red-50 text-red-700"
+                                            : "border-slate-200 bg-slate-50 text-slate-700"
+                                      )}
+                                    >
                                       {four.surplusMandays > 0
-                                        ? `+${four.surplusMandays} ngày`
-                                        : `${four.surplusMandays} ngày`}
+                                        ? `Dư +${four.surplusMandays} ngày`
+                                        : four.surplusMandays < 0
+                                          ? `Vượt ${Math.abs(four.surplusMandays)} ngày`
+                                          : "Đủ 0 ngày"}
                                     </span>
                                   </div>
 
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-                                      <div className="text-xs text-slate-700 font-semibold">
-                                        50% Đưa vào Quỹ Dự phòng Rủi ro Dự án
-                                      </div>
-                                      <div className="text-sm font-mono font-bold text-slate-900 mt-1">
-                                        +{four.riskReserve50Md} ngày
-                                      </div>
-                                      <div className="text-xs text-slate-500 mt-1">
-                                        Giữ lại để bù trừ nếu Mốc sau vượt trần
-                                      </div>
-                                    </div>
-
-                                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-3">
-                                      <div className="text-xs text-emerald-800 font-semibold">
-                                        50% Thưởng Đội Dự Án (Theo Mốc)
-                                      </div>
-                                      <div className="text-sm font-mono font-bold text-emerald-900 mt-1">
-                                        +{four.bonusSplit50Md} ngày
-                                      </div>
-                                      <div className="text-xs text-slate-600 mt-1">
-                                        {four.bonusUnlockStatus === "DISBURSED"
-                                          ? "✓ Đã thực chi thưởng 50%"
-                                          : four.bonusUnlockStatus === "UNLOCKED"
-                                            ? "✓ Đã mở khóa — Đủ điều kiện chi ngay (Đợt liên kết đã PAID)"
-                                            : "Chi ngay 50% thưởng khi Mốc Finish và Đợt liên kết đạt PAID"}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  {linkedInstallments.length > 0 ? (
+                                  {linkedInstallments.length > 0 && (
                                     <div className="pt-3 border-t border-slate-100 space-y-2 text-xs">
                                       <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                                         Đợt thanh toán liên kết Mốc {activeScope.code} ({linkedInstallments.length})
@@ -3677,7 +4159,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                               }
                                               title={
                                                 canConfirmBonusPayout
-                                                  ? "Xác nhận tiền đã về (PAID) để mở khóa thưởng 50%"
+                                                  ? "Xác nhận khách đã thanh toán (PAID)"
                                                   : "Chỉ Kế toán / BOD / Admin được xác nhận tiền về"
                                               }
                                               className="h-8 text-xs border-emerald-300 text-emerald-700 hover:bg-emerald-50 whitespace-nowrap"
@@ -3710,15 +4192,11 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                                 }
                                               }}
                                             >
-                                              Xác nhận khách đã TT → Mở khóa thưởng
+                                              Xác nhận đã thu tiền (PAID)
                                             </Button>
                                           )}
                                         </div>
                                       ))}
-                                    </div>
-                                  ) : (
-                                    <div className="pt-3 border-t border-slate-100 text-xs text-slate-500">
-                                      Mốc này chưa gắn đợt thanh toán riêng — Quỹ thưởng 50% mở khóa khi thu đủ toàn bộ các đợt của hợp đồng.
                                     </div>
                                   )}
                                 </div>
@@ -4125,6 +4603,25 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                   : "Chưa gắn link Thư mục gốc Google Drive"}
                               </span>
                             </div>
+                            {!kickoffEval.isDriveReady &&
+                              roleView !== "PM" &&
+                              contract.phase !== "CLOSED" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={(e) => {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    setKickoffDrawerOpen(false)
+                                    handleOpenEditProject()
+                                  }}
+                                  className="mt-2 h-7 text-[11px] gap-1 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                >
+                                  <IconEdit className="size-3" />
+                                  Quay lại Khởi tạo dự án gắn link Drive
+                                </Button>
+                              )}
                           </div>
                         </label>
 
@@ -4161,6 +4658,26 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             <div className="text-xs text-slate-500 mt-1">
                               Hiện có {contract.scopeItems.length} Mốc bàn giao trong dự án.
                             </div>
+                            {!kickoffEval.isProjectDocReady && contract.phase !== "CLOSED" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  e.stopPropagation()
+                                  setKickoffDrawerOpen(false)
+                                  setActiveTab("milestones")
+                                  if (contract.scopeItems.length === 0 && roleView !== "PM") {
+                                    setAddScopeOpen(true)
+                                  }
+                                }}
+                                className="mt-2 h-7 text-[11px] gap-1 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                              >
+                                <IconEdit className="size-3" />
+                                Quay lại sửa / thêm Mốc bàn giao
+                              </Button>
+                            )}
                           </div>
                         </label>
 
@@ -4197,6 +4714,25 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             <div className="text-xs text-slate-500 mt-1">
                               Lộ trình: {formatDateVi(contract.startDate)} → {formatDateVi(contract.expectedEndDate)}
                             </div>
+                            {!kickoffEval.isTimelineReady &&
+                              roleView !== "PM" &&
+                              contract.phase !== "CLOSED" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={(e) => {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    setKickoffDrawerOpen(false)
+                                    handleOpenEditProject()
+                                  }}
+                                  className="mt-2 h-7 text-[11px] gap-1 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                >
+                                  <IconEdit className="size-3" />
+                                  Quay lại Khởi tạo dự án sửa ngày lộ trình
+                                </Button>
+                              )}
                           </div>
                         </label>
 
@@ -4234,6 +4770,31 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                             <div className="text-xs text-slate-500 mt-1">
                               Tổng ước tính PM (đã gộp bàn giao): {metrics.effectiveEstimateMandays} ngày.
                             </div>
+                            {!kickoffEval.isHandoverEstimateReady &&
+                              contract.phase !== "CLOSED" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={(e) => {
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    setKickoffDrawerOpen(false)
+                                    setActiveTab("milestones")
+                                    const firstScope = contract.scopeItems[0]
+                                    if (firstScope) {
+                                      handleOpenScopeDrawer(firstScope)
+                                      setEditScopeMode(true)
+                                    } else if (roleView !== "PM") {
+                                      setAddScopeOpen(true)
+                                    }
+                                  }}
+                                  className="mt-2 h-7 text-[11px] gap-1 border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                                >
+                                  <IconEdit className="size-3" />
+                                  Quay lại nhập PM ước tính (Estimate)
+                                </Button>
+                              )}
                           </div>
                         </label>
 
@@ -4258,8 +4819,36 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                     ? "Đã thu tiền (PAID)"
                                     : "Chưa thu tiền — Khách phải Tạm ứng sau khi ký HĐ"}
                                 </span>
+                                {!metrics.isFirstInstallmentPaid && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setKickoffDrawerOpen(false)
+                                      setActiveTab("billing")
+                                    }}
+                                    className="ml-2 text-primary underline font-medium hover:text-primary/80"
+                                  >
+                                    Mở Tab Thanh toán →
+                                  </button>
+                                )}
                               </div>
                             </div>
+
+                            {roleView !== "PM" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => {
+                                  setKickoffDrawerOpen(false)
+                                  handleOpenEditProject()
+                                }}
+                                className="w-full h-9 text-xs gap-1.5 border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+                              >
+                                <IconEdit className="size-3.5" />
+                                <span>Chỉnh sửa Hồ sơ khởi tạo dự án (Drive, Lộ trình, PM...)</span>
+                              </Button>
+                            )}
 
                             {!metrics.isFirstInstallmentPaid &&
                               contract.installments[0] &&
@@ -4576,7 +5165,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                                 })
                                 invalidateCurrentContract()
                                 toast.success(
-                                  "Đã chốt quyết toán 50/50 & Đóng sổ Dự án thành công!"
+                                  "Đã chốt quyết toán & Đóng sổ Dự án thành công!"
                                 )
                                 setHandoverDrawerOpen(false)
                               } catch (err) {
@@ -4597,7 +5186,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                               ? "✓ Dự án đã đóng & Quyết toán hoàn tất"
                               : !metrics.canCloseProject
                                 ? "Chưa đủ 5 điều kiện Gatekeeper #2 để Đóng Dự Án"
-                                : "Chốt Quyết Toán 50/50 & Đóng Dự Án"}
+                                : "Chốt Quyết Toán & Đóng Dự Án"}
                           </Button>
                         </div>
                       </div>
@@ -4619,7 +5208,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                   </DialogHeader>
 
                   <div className="grid grid-cols-2 gap-3 py-2 text-xs">
-                    <div>
+                    <div className="col-span-2">
                       <Label className="text-xs">Mã Mốc (VD: M4)</Label>
                       <Input
                         value={newScopeCode}
@@ -4629,7 +5218,16 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                       />
                     </div>
                     <div>
-                      <Label className="text-xs">Hạn bàn giao</Label>
+                      <Label className="text-xs">Từ ngày (Bắt đầu)</Label>
+                      <Input
+                        type="date"
+                        value={newScopeStartDate}
+                        onChange={(e) => setNewScopeStartDate(e.target.value)}
+                        className="h-8 text-xs mt-1"
+                      />
+                    </div>
+                    <div>
+                      <Label className="text-xs">Đến ngày (Hạn bàn giao)</Label>
                       <Input
                         type="date"
                         value={newScopeDueDate}
@@ -4960,6 +5558,18 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
 
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold text-slate-700">
+                          Ngày bắt đầu dự án
+                        </Label>
+                        <Input
+                          type="date"
+                          value={editProjectStartDate}
+                          onChange={(e) => setEditProjectStartDate(e.target.value)}
+                          className="h-9 text-xs tabular-nums"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold text-slate-700">
                           Hạn hoàn thành dự kiến
                         </Label>
                         <Input
@@ -5222,10 +5832,14 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                       (s, item) => s + Math.max(0, Number(item.amountBeforeVat || 0)),
                       0
                     )
-                    const previewVatTax = Math.round((totalBeforeVat * parsedRate) / 100)
-                    const previewBaseTotal = totalBeforeVat + previewVatTax
-                    const previewRisk = Math.round(
-                      (previewBaseTotal * (contract.riskReservePercent || 0)) / 100
+                    const previewVatTax = Number(
+                      ((totalBeforeVat * parsedRate) / 100).toFixed(2)
+                    )
+                    const previewBaseTotal = Number(
+                      (totalBeforeVat + previewVatTax).toFixed(2)
+                    )
+                    const previewRisk = Number(
+                      ((previewBaseTotal * (contract.riskReservePercent || 0)) / 100).toFixed(2)
                     )
                     const previewCreditY = Math.max(
                       0,
@@ -5237,7 +5851,7 @@ export function ContractWorkspaceView({ contractIdParam }: ContractWorkspaceView
                     const totalLimitMd = metrics.totalMaxMandays
                     const previewMdRate =
                       totalLimitMd > 0 && previewCreditY > 0
-                        ? Math.floor(previewCreditY / totalLimitMd)
+                        ? Number((previewCreditY / totalLimitMd).toFixed(2))
                         : 0
 
                     return (

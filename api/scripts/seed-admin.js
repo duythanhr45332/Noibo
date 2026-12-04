@@ -26,15 +26,16 @@ const seedAdmin = async () => {
     }
 
     const insertQuery = `
-      INSERT INTO users (username, password_hash, full_name, role, is_active)
-      VALUES ($1, $2, $3, $4, $5)
-      RETURNING user_id, username, full_name, role;
+      INSERT INTO users (username, password_hash, full_name, role, roles, is_active)
+      VALUES ($1, $2, $3, $4, $5::text[], $6)
+      RETURNING user_id, username, full_name, role, roles;
     `;
     const result = await db.query(insertQuery, [
       adminUsername,
       passwordHash,
       fullName,
       'ADMIN',
+      ['ADMIN'],
       true,
     ]);
     logger.info('Admin user created successfully:', result.rows[0]);

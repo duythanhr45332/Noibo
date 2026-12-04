@@ -109,7 +109,7 @@ describe('contract-finance.service', () => {
     expect(res.upsellCreditY).toBe(40_000_000);
     expect(res.totalCreditY).toBe(350_000_000);
     expect(res.initialMaxMandays).toBe(100);
-    expect(res.dynamicMandayRate).toBe(Math.floor(350_000_000 / 110));
+    expect(res.dynamicMandayRate).toBe(Number((350_000_000 / 110).toFixed(2)));
   });
 
   it('prevents double 50% bonus payout after Reopen -> Re-Finish and preserves CLAWBACK_PENDING when eroded', () => {
@@ -173,5 +173,34 @@ describe('contract-finance.service', () => {
 
     const amView = stripFinancialFieldsForRole(sample, 'AM');
     expect(amView.overdue_installment_count).toBe(2);
+  });
+
+  test('stripFinancialFieldsForRole supports multi-role arrays (additive permissions)', () => {
+    const sample = {
+      base_contract_value: 500_000_000,
+      fixed_cost_allocation: 60_000_000,
+      sales_commission_amount: 40_000_000,
+      risk_reserve_percent: 25,
+      standard_manday_rate: 2_500_000,
+      overdue_installment_count: 2,
+    };
+
+    // PM thuần -> che toàn bộ VNĐ và chi phí nội bộ
+    const pmOnly = stripFinancialFieldsForRole(sample, ['PM']);
+    expect(pmOnly.base_contract_value).toBeNull();
+    expect(pmOnly.fixed_cost_allocation).toBeNull();
+    expect(pmOnly.overdue_installment_count).toBe(0);
+
+    // AM + PM -> thấy VNĐ (do có quyền AM), vẫn ẩn chi phí nội bộ BOD
+    const amPm = stripFinancialFieldsForRole(sample, ['AM', 'PM']);
+    expect(amPm.base_contract_value).toBe(500_000_000);
+    expect(amPm.fixed_cost_allocation).toBeNull();
+    expect(amPm.overdue_installment_count).toBe(2);
+
+    // BOD + PM -> thấy đầy đủ cả VNĐ lẫn cấu trúc chi phí BOD
+    const bodPm = stripFinancialFieldsForRole(sample, ['BOD', 'PM']);
+    expect(bodPm.base_contract_value).toBe(500_000_000);
+    expect(bodPm.fixed_cost_allocation).toBe(60_000_000);
+    expect(bodPm.risk_reserve_percent).toBe(25);
   });
 });

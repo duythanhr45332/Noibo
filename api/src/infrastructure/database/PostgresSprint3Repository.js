@@ -4,6 +4,7 @@ const HttpStatus = require('../../utils/http-status');
 const PostgresScopeItemRepository = require('./PostgresScopeItemRepository');
 const scopeItemRepoForAutoCheck = new PostgresScopeItemRepository();
 const { computeTaxBreakdownFromItems, computeInstallmentVatParts } = require('../../domain/services/contract-finance.service');
+const { hasAnyRole, ROLES } = require('../../domain/constants/roles');
 
 class PostgresSprint3Repository {
   // ===========================================================================
@@ -172,7 +173,7 @@ class PostgresSprint3Repository {
           Number(payload.dev_mandays || pmEst),
           pmEst,
           Number(payload.am_allocated_to_pm_mandays || pmEst),
-          Math.round(Number(payload.quoted_price_vnd || 0)),
+          Number((Number(payload.quoted_price_vnd || 0)).toFixed(2)),
           payload.vat_category || 'NON_VAT',
           Number(payload.timeline_impact_days || 0),
           initialStatus,
@@ -229,7 +230,7 @@ class PostgresSprint3Repository {
           : Number(cr.am_allocated_to_pm_mandays || nextPmEst);
       const nextQuoted =
         payload.quoted_price_vnd !== undefined
-          ? Math.round(Number(payload.quoted_price_vnd))
+          ? Number((Number(payload.quoted_price_vnd)).toFixed(2))
           : Number(cr.quoted_price_vnd || 0);
       const nextVatCat = payload.vat_category || cr.vat_category || 'NON_VAT';
 
@@ -258,8 +259,8 @@ class PostgresSprint3Repository {
         );
         const rate = Math.max(1, Number(cr.standard_manday_rate || 2500000));
         const riskFactor = 1 - Math.min(100, Math.max(0, Number(cr.risk_reserve_percent || 0))) / 100;
-        const creditUpsell = Math.round(taxBreakdown.grandTotalWithTax * riskFactor);
-        const addedLimitMd = Math.max(nextAmAlloc, Math.floor(creditUpsell / rate));
+        const creditUpsell = Number((taxBreakdown.grandTotalWithTax * riskFactor).toFixed(2));
+        const addedLimitMd = Math.max(nextAmAlloc, Number((creditUpsell / rate).toFixed(2)));
 
         // Rule #6: Cộng thẳng vào Mốc đang chạy (mở lại nếu đã Finish)
         const wasAccepted = Boolean(scope.is_accepted);
@@ -446,7 +447,7 @@ class PostgresSprint3Repository {
         );
       }
 
-      const amountTotal = Math.round(Number(payload.amount_total || 0));
+      const amountTotal = Number((Number(payload.amount_total || 0)).toFixed(2));
       if (amountTotal <= 0) {
         throw new ApiError(
           HttpStatus.BAD_REQUEST,
@@ -469,7 +470,7 @@ class PostgresSprint3Repository {
       let vatRateHint = 'NON_VAT';
 
       if (vatRate > 0) {
-        vatTaxableBase = Math.round(amountTotal / (1 + vatRate / 100));
+        vatTaxableBase = Number((amountTotal / (1 + vatRate / 100)).toFixed(2));
         vatTaxAmount = Math.max(0, amountTotal - vatTaxableBase);
         vatRateHint = vatRate === 8 ? 'VAT_8' : 'VAT_10';
       } else {
@@ -636,7 +637,10 @@ class PostgresSprint3Repository {
   }
 
   async updateInstallmentVat({ installmentId, status, vatInvoiceNumber, fileId, fileUrl, actorRole, actorId }) {
-    if (status === 'ISSUED' && !['ADMIN', 'BOD', 'ACCOUNTANT', 'AM'].includes(actorRole)) {
+    if (
+      status === 'ISSUED' &&
+      !hasAnyRole(actorRole, [ROLES.ADMIN, ROLES.BOD, ROLES.ACCOUNTANT, ROLES.AM])
+    ) {
       throw new ApiError(
         HttpStatus.FORBIDDEN,
         'Chỉ Kế toán / AM / BOD / Admin mới được xác nhận Đã xuất hóa đơn VAT (ISSUED)',
@@ -978,7 +982,7 @@ class PostgresSprint3Repository {
         payload.expense_date || new Date().toISOString().slice(0, 10),
         payload.category || 'OTHER',
         payload.description,
-        Math.round(Number(payload.amount_vnd || 0)),
+        Number((Number(payload.amount_vnd || 0)).toFixed(2)),
         payload.receipt_url || null,
         actorId,
       ]
@@ -1016,20 +1020,20 @@ class PostgresSprint3Repository {
           COUNT(*) FILTER (WHERE phase = 'IN_PROJECT')::int AS in_project_count,
           COUNT(*) FILTER (WHERE phase = 'POST_PROJECT')::int AS post_project_count,
           COUNT(*) FILTER (WHERE phase = 'CLOSED')::int AS closed_count,
-          COALESCE(SUM(base_contract_value + approved_upsell_value), 0)::bigint AS total_portfolio_value
+          COALESCE(SUM(base_contract_value + approved_upsell_value), 0)::numeric(18,2) AS total_portfolio_value
         FROM contracts
         WHERE deleted_at IS NULL
       `),
       db.query(`
         SELECT
-          COALESCE(SUM(amount_total) FILTER (WHERE payment_status = 'PAID'), 0)::bigint AS total_paid_amount,
+          COALESCE(SUM(amount_total) FILTER (WHERE payment_status = 'PAID'), 0)::numeric(18,2) AS total_paid_amount,
           COALESCE(
             SUM(amount_total) FILTER (
               WHERE payment_status = 'OVERDUE'
                 OR (payment_status IN ('PENDING', 'INVOICED') AND due_date IS NOT NULL AND due_date < CURRENT_DATE)
             ),
             0
-          )::bigint AS total_overdue_amount,
+          )::numeric(18,2) AS total_overdue_amount,
           COUNT(DISTINCT contract_id) FILTER (
             WHERE payment_status = 'OVERDUE'
               OR (payment_status IN ('PENDING', 'INVOICED') AND due_date IS NOT NULL AND due_date < CURRENT_DATE)
@@ -1041,7 +1045,7 @@ class PostgresSprint3Repository {
       db.query(`
         SELECT
           COUNT(*) FILTER (WHERE status NOT IN ('REIMBURSED', 'REJECTED'))::int AS unreimbursed_count,
-          COALESCE(SUM(amount_vnd) FILTER (WHERE status NOT IN ('REIMBURSED', 'REJECTED')), 0)::bigint AS unreimbursed_amount
+          COALESCE(SUM(amount_vnd) FILTER (WHERE status NOT IN ('REIMBURSED', 'REJECTED')), 0)::numeric(18,2) AS unreimbursed_amount
         FROM am_expenses
         WHERE deleted_at IS NULL
       `),

@@ -31,7 +31,16 @@ const SCREEN_TO_PATH: Record<ScreenTab, string> = {
 
 export function WorkspaceUiProvider({ children }: { children: React.ReactNode }) {
   const { user, isAuthenticated } = useAuth()
-  const isPmRole = isAuthenticated && user?.role === "PM"
+  const userRoles =
+    Array.isArray(user?.roles) && user.roles.length > 0
+      ? user.roles
+      : user?.role
+        ? [user.role]
+        : []
+  const isPmRole =
+    isAuthenticated &&
+    userRoles.length > 0 &&
+    userRoles.every((r) => r === "PM")
   const [manualHidePrice, setManualHidePrice] = React.useState(false)
 
   const hidePrice = isPmRole || manualHidePrice
@@ -44,7 +53,11 @@ export function WorkspaceUiProvider({ children }: { children: React.ReactNode })
   const formatMoney = React.useCallback(
     (amount: number) => {
       if (hidePrice) return "•••••••• đ"
-      return `${Math.round(Number(amount || 0)).toLocaleString("vi-VN")} đ`
+      const clean = Number(Number(amount || 0).toFixed(2))
+      return `${clean.toLocaleString("vi-VN", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      })} đ`
     },
     [hidePrice]
   )
@@ -58,9 +71,13 @@ export function WorkspaceUiProvider({ children }: { children: React.ReactNode })
         return `${(num / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "")} tỷ`
       }
       if (abs >= 1_000_000) {
-        return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, "")} tr`
+        return `${(num / 1_000_000).toFixed(2).replace(/\.?0+$/, "")} tr`
       }
-      return `${Math.round(num).toLocaleString("vi-VN")} đ`
+      const clean = Number(num.toFixed(2))
+      return `${clean.toLocaleString("vi-VN", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+      })} đ`
     },
     [hidePrice]
   )

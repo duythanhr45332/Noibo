@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const { normalizeRoles, getPrimaryRole, ROLES } = require('../domain/constants/roles');
 const { getJwtSecret, getJwtExpiresIn, JWT_ALGORITHM } = require('../config/jwt');
 
 class RefreshAccessToken {
@@ -82,11 +83,13 @@ class RefreshAccessToken {
     const secret = getJwtSecret();
     const expiresIn = getJwtExpiresIn();
 
+    const userRoles = normalizeRoles(user, ROLES.AM);
     const payload = {
       sub: user.user_id,
       user_id: user.user_id,
       username: user.username,
-      role: user.role,
+      role: getPrimaryRole(userRoles, ROLES.AM),
+      roles: userRoles,
     };
 
     const accessToken = jwt.sign(payload, secret, {

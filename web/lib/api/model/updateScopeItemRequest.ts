@@ -12,6 +12,8 @@ export interface UpdateScopeItemRequest {
   /** @nullable */
   owner_pic?: string | null;
   /** @nullable */
+  start_date?: string | null;
+  /** @nullable */
   due_date?: string | null;
   amount_before_vat?: number;
   vat_category?: UpdateScopeItemRequestVatCategory;

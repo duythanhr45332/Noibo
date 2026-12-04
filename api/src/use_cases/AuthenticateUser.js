@@ -1,6 +1,7 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { getJwtSecret, getJwtExpiresIn, JWT_ALGORITHM } = require('../config/jwt');
+const { normalizeRoles, getPrimaryRole, ROLES } = require('../domain/constants/roles');
 
 class AuthenticateUser {
   constructor(userRepository, refreshTokenRepository = null) {
@@ -36,11 +37,15 @@ class AuthenticateUser {
     const secret = getJwtSecret();
     const expiresIn = getJwtExpiresIn();
 
+    const userRoles = normalizeRoles(user, ROLES.AM);
+    const primaryRole = getPrimaryRole(userRoles, ROLES.AM);
+
     const payload = {
       sub: user.user_id,
       user_id: user.user_id,
       username: user.username,
-      role: user.role,
+      role: primaryRole,
+      roles: userRoles,
     };
 
     const token = jwt.sign(payload, secret, {
@@ -79,7 +84,8 @@ class AuthenticateUser {
         user_id: user.user_id,
         username: user.username,
         full_name: user.full_name,
-        role: user.role,
+        role: primaryRole,
+        roles: userRoles,
       },
     };
   }

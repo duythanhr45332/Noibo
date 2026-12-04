@@ -19,5 +19,7 @@ export interface CreateScopeItemRequest {
   estimated_mandays?: number;
   handover_estimated_mandays?: number;
   /** @nullable */
+  start_date?: string | null;
+  /** @nullable */
   due_date?: string | null;
 }

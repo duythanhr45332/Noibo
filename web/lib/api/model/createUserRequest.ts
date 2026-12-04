@@ -13,6 +13,7 @@ export interface CreateUserRequest {
   full_name: string;
   /** @nullable */
   department?: string | null;
-  role: CreateUserRequestRole;
+  role?: CreateUserRequestRole;
+  roles?: CreateUserRequestRole[];
   is_active?: boolean;
 }

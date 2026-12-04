@@ -144,29 +144,51 @@ export function useWorkspaceCustomerOptions(options?: { enabled?: boolean }) {
 }
 
 /**
- * Hook chuẩn hóa vai trò & quyền thao tác theo JWT user thật đang đăng nhập.
+ * Hook chuẩn hóa vai trò & quyền thao tác theo JWT user thật đang đăng nhập (hỗ trợ 1 tài khoản nhiều quyền).
  */
 export function useWorkspaceRole() {
   const { user, isAuthenticated } = useAuth()
 
-  const effectiveRole = isAuthenticated ? user?.role || "PM" : "GUEST"
-  const isPmRole = effectiveRole === "PM"
-  const canConfirmAccountantOps =
+  const userRoles = React.useMemo<string[]>(() => {
+    if (!isAuthenticated || !user) return []
+    if (Array.isArray(user.roles) && user.roles.length > 0) {
+      return user.roles
+    }
+    return user.role ? [user.role] : ["PM"]
+  }, [isAuthenticated, user])
+
+  const hasRole = React.useCallback(
+    (...allowed: string[]) => allowed.some((r) => userRoles.includes(r)),
+    [userRoles]
+  )
+
+  const effectiveRole = isAuthenticated ? userRoles[0] || user?.role || "PM" : "GUEST"
+  const isAdmin = isAuthenticated && hasRole("ADMIN")
+  const isBodOrAdmin = isAuthenticated && hasRole("ADMIN", "BOD")
+  // Chỉ coi là PM thuần (che tiền VNĐ) khi tài khoản chỉ có duy nhất quyền PM
+  const isPmRole =
     isAuthenticated &&
-    ["ADMIN", "BOD", "ACCOUNTANT", "AM"].includes(user?.role || "")
+    userRoles.length > 0 &&
+    userRoles.every((r) => r === "PM")
+
+  const canConfirmAccountantOps =
+    isAuthenticated && hasRole("ADMIN", "BOD", "ACCOUNTANT", "AM")
 
   const canManageCustomers =
-    isAuthenticated && ["ADMIN", "BOD", "AM"].includes(user?.role || "")
+    isAuthenticated && hasRole("ADMIN", "BOD", "AM")
 
   const canViewAuditLogs =
-    isAuthenticated &&
-    ["ADMIN", "BOD", "ACCOUNTANT", "AM"].includes(user?.role || "")
+    isAuthenticated && hasRole("ADMIN", "BOD", "ACCOUNTANT", "AM")
 
   const canManageUsers =
-    isAuthenticated && ["ADMIN", "BOD"].includes(user?.role || "")
+    isAuthenticated && hasRole("ADMIN", "BOD")
 
   return {
     effectiveRole,
+    userRoles,
+    hasRole,
+    isAdmin,
+    isBodOrAdmin,
     isPmRole,
     canConfirmAccountantOps,
     canManageCustomers,

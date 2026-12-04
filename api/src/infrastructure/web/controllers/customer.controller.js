@@ -80,7 +80,7 @@ class CustomerController {
         page: parsed.page,
         limit: parsed.limit,
         search: parsed.search,
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
       });
 
       return res.status(HttpStatus.OK).json({
@@ -112,7 +112,7 @@ class CustomerController {
   async getById(req, res, next) {
     try {
       const data = await getCustomerDetailUseCase.execute(req.params.id, {
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
       });
       return res.status(HttpStatus.OK).json({
         success: true,

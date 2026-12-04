@@ -29,6 +29,10 @@ export interface ScopeItemDto {
   progress_percent?: number;
   execution_status?: string;
   is_accepted?: boolean;
+  /** @nullable */
+  start_date?: string | null;
+  /** @nullable */
+  due_date?: string | null;
   bonus_payout_status?: string;
   /** @nullable */
   bonus_paid_amount?: number | null;

@@ -12,6 +12,7 @@ export interface UpdateUserRequest {
   /** @nullable */
   department?: string | null;
   role?: UpdateUserRequestRole;
+  roles?: UpdateUserRequestRole[];
   /** @nullable */
   new_password?: string | null;
 }

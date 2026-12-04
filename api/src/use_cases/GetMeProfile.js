@@ -1,3 +1,5 @@
+const { normalizeRoles, getPrimaryRole, ROLES } = require('../domain/constants/roles');
+
 class GetMeProfile {
   constructor(userRepository) {
     this.userRepository = userRepository;
@@ -27,13 +29,16 @@ class GetMeProfile {
       throw error;
     }
 
+    const userRoles = normalizeRoles(user, ROLES.AM);
+
     return {
       id: user.user_id,
       user_id: user.user_id,
       username: user.username,
       full_name: user.full_name,
       department: user.department || null,
-      role: user.role,
+      role: getPrimaryRole(userRoles, ROLES.AM),
+      roles: userRoles,
       is_active: user.is_active,
       created_at: user.created_at,
       updated_at: user.updated_at,

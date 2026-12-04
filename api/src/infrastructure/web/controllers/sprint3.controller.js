@@ -1,6 +1,6 @@
 const { z } = require('zod');
 const HttpStatus = require('../../../utils/http-status');
-const { ROLES } = require('../../../domain/constants/roles');
+const { isPmOnlyRole } = require('../../../domain/constants/roles');
 const PostgresSprint3Repository = require('../../database/PostgresSprint3Repository');
 
 const sprint3Repo = new PostgresSprint3Repository();
@@ -100,7 +100,7 @@ class Sprint3Controller {
         payload,
         req.user?.user_id || null
       );
-      if (req.user?.role === ROLES.PM) {
+      if (isPmOnlyRole(req.user)) {
         data.quoted_price_vnd = null;
       }
       return res.status(HttpStatus.CREATED).json({
@@ -122,7 +122,7 @@ class Sprint3Controller {
         (payload.status === 'APPROVED_UPSELL' ||
           payload.status === 'REJECTED' ||
           payload.quoted_price_vnd !== undefined) &&
-        req.user?.role === ROLES.PM
+        isPmOnlyRole(req.user)
       ) {
         return res.status(HttpStatus.FORBIDDEN).json({
           success: false,
@@ -142,7 +142,7 @@ class Sprint3Controller {
         payload,
         req.user?.user_id || null
       );
-      if (req.user?.role === ROLES.PM) {
+      if (isPmOnlyRole(req.user)) {
         data.quoted_price_vnd = null;
       }
       return res.status(HttpStatus.OK).json({
@@ -203,7 +203,7 @@ class Sprint3Controller {
         vatInvoiceNumber: payload.vat_invoice_number,
         fileId: payload.vat_invoice_file_id,
         fileUrl: payload.vat_invoice_file_url,
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
         actorId: req.user?.user_id || null,
       });
       return res.status(HttpStatus.OK).json({
@@ -265,7 +265,7 @@ class Sprint3Controller {
         contractId: typeof req.query.contract_id === 'string' ? req.query.contract_id : '',
         status: typeof req.query.status === 'string' ? req.query.status : '',
       });
-      if (req.user?.role === ROLES.PM) {
+      if (isPmOnlyRole(req.user)) {
         data.items = data.items.map((item) => ({ ...item, amount_vnd: null }));
       }
       return res.status(HttpStatus.OK).json({
@@ -318,7 +318,7 @@ class Sprint3Controller {
   async dashboardSummary(req, res, next) {
     try {
       const data = await sprint3Repo.getDashboardSummary();
-      if (req.user?.role === ROLES.PM) {
+      if (isPmOnlyRole(req.user)) {
         data.contracts.total_portfolio_value = null;
         data.financials = null;
         data.am_expenses = null;

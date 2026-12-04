@@ -70,7 +70,7 @@ const PRODUCTIVE_TABS: Array<{
     id: "billing-vat",
     href: "/billing-vat",
     label: "Tài chính & VAT",
-    subtitle: "Thu tiền theo Mốc, Hóa đơn VAT & Quỹ thưởng 50/50",
+    subtitle: "Thu tiền theo Mốc & Hóa đơn VAT",
     matchPaths: (p) => p.startsWith("/billing-vat"),
   },
   {
@@ -99,7 +99,8 @@ const PRODUCTIVE_TABS: Array<{
 export function AppHeader() {
   const pathname = useFastPathname()
   const { user, isAuthenticated, logout } = useAuth()
-  const { isPmRole, canViewAuditLogs } = useWorkspaceRole()
+  const { isAdmin, isPmRole, canManageUsers, canViewAuditLogs, userRoles } =
+    useWorkspaceRole()
   const { hidePrice, togglePriceVisible } = useWorkspaceUi()
   const [changePwdOpen, setChangePwdOpen] = React.useState(false)
   const [searchOpen, setSearchOpen] = React.useState(false)
@@ -227,7 +228,7 @@ export function AppHeader() {
       },
       {
         id: "sc-billing",
-        title: "Tài chính, VAT & Quỹ thưởng 50/50",
+        title: "Tài chính & Hóa đơn VAT",
         subtitle: "Theo dõi thu tiền theo Mốc & xuất hóa đơn (/billing-vat)",
         href: "/billing-vat",
         show: !isPmRole,
@@ -453,15 +454,22 @@ export function AppHeader() {
                     <div className="font-semibold text-sm text-slate-900 truncate">
                       {user.full_name}
                     </div>
-                    <div className="text-xs font-normal text-muted-foreground flex items-center justify-between mt-0.5">
-                      <span>@{user.username}</span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                        {user.role}
-                      </span>
+                    <div className="text-xs font-normal text-muted-foreground flex items-center justify-between gap-2 mt-0.5">
+                      <span className="truncate">@{user.username}</span>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {(userRoles.length > 0 ? userRoles : [user.role]).map((r) => (
+                          <span
+                            key={r}
+                            className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700"
+                          >
+                            {r}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
-                  {(user.role === "ADMIN" || user.role === "BOD") && (
+                  {canManageUsers && (
                     <DropdownMenuItem asChild className="cursor-pointer">
                       <FastLink href="/users" className="flex items-center gap-2">
                         <IconUsers className="size-4 text-slate-600" />
@@ -469,10 +477,7 @@ export function AppHeader() {
                       </FastLink>
                     </DropdownMenuItem>
                   )}
-                  {(user.role === "ADMIN" ||
-                    user.role === "BOD" ||
-                    user.role === "ACCOUNTANT" ||
-                    user.role === "AM") && (
+                  {canViewAuditLogs && (
                     <DropdownMenuItem asChild className="cursor-pointer">
                       <FastLink href="/audit-logs" className="flex items-center gap-2">
                         <IconHistory className="size-4 text-slate-600" />
@@ -480,7 +485,7 @@ export function AppHeader() {
                       </FastLink>
                     </DropdownMenuItem>
                   )}
-                  {user.role === "ADMIN" && (
+                  {isAdmin && (
                     <DropdownMenuItem
                       className="cursor-pointer flex items-center gap-2"
                       onClick={() => setChangePwdOpen(true)}
@@ -510,7 +515,7 @@ export function AppHeader() {
         </div>
       </div>
 
-      {user?.role === "ADMIN" && (
+      {isAdmin && (
         <ChangePasswordModal open={changePwdOpen} onOpenChange={setChangePwdOpen} />
       )}
 

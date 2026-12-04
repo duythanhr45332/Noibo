@@ -68,6 +68,7 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
       : []
 
     const rawScopeExtra = s as unknown as {
+      start_date?: string | null
       due_date?: string | null
       accepted_date?: string | null
       last_check_date?: string | null
@@ -93,6 +94,7 @@ export function mapApiContractDetailToProject(dto: ContractDetailDto): ContractP
       actualMandays: Number(s.actual_mandays || 0),
       supportMandays: Number(s.support_mandays || 0),
       progressPercent: Number(s.progress_percent || 0),
+      startDate: toDateOnlyString(rawScopeExtra.start_date),
       dueDate: toDateOnlyString(rawScopeExtra.due_date),
       acceptedDate: toDateOnlyString(rawScopeExtra.accepted_date),
       lastCheckDate: toDateOnlyString(rawScopeExtra.last_check_date),

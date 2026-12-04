@@ -1,7 +1,7 @@
 const { z } = require('zod');
 const HttpStatus = require('../../../utils/http-status');
 const logger = require('../../../utils/logger');
-const { ROLES } = require('../../../domain/constants/roles');
+const { isPmOnlyRole } = require('../../../domain/constants/roles');
 
 const PostgresScopeItemRepository = require('../../database/PostgresScopeItemRepository');
 const PostgresAuditLogRepository = require('../../database/PostgresAuditLogRepository');
@@ -32,6 +32,7 @@ const updateScopeSchema = z.object({
   module_name: z.string().trim().max(255).optional(),
   description: z.string().trim().max(2000).optional(),
   owner_pic: z.string().trim().max(150).nullable().optional(),
+  start_date: z.string().nullable().optional(),
   due_date: z.string().nullable().optional(),
   amount_before_vat: z.coerce.number().min(0).optional(),
   vat_category: z.enum(['NON_VAT', 'VAT_8', 'VAT_10']).optional(),
@@ -83,11 +84,11 @@ class ScopeItemController {
       const payload = updateScopeSchema.parse(req.body);
       const updated = await updateScopeItemUseCase.execute(req.params.id, payload, {
         actorId: req.user?.user_id || null,
-        actorRole: req.user?.role,
+        actorRole: req.user?.roles || req.user?.role,
       });
 
       const responseData =
-        req.user?.role === ROLES.PM ? { ...updated, amount_before_vat: null } : updated;
+        isPmOnlyRole(req.user) ? { ...updated, amount_before_vat: null } : updated;
 
       return res.status(HttpStatus.OK).json({
         success: true,
@@ -128,7 +129,7 @@ class ScopeItemController {
         actorId: req.user?.user_id || null,
       });
 
-      if (req.user?.role === ROLES.PM) {
+      if (isPmOnlyRole(req.user)) {
         data.bonus_vnd = null;
       }
 

@@ -1,6 +1,6 @@
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { ROLES } = require('../../domain/constants/roles');
+const { ROLES, hasAnyRole, isPmOnlyRole } = require('../../domain/constants/roles');
 const {
   computeTaxBreakdownFromItems,
   computeInstallmentVatParts,
@@ -41,7 +41,7 @@ class UpdateContract {
       );
     }
 
-    const isBodOrAdmin = actorRole === ROLES.ADMIN || actorRole === ROLES.BOD;
+    const isBodOrAdmin = hasAnyRole(actorRole, [ROLES.ADMIN, ROLES.BOD]);
     if (!isBodOrAdmin) {
       const attemptedBodFields = BOD_ONLY_FIELDS.filter((f) => payload[f] !== undefined);
       if (attemptedBodFields.length > 0) {
@@ -53,7 +53,7 @@ class UpdateContract {
       }
     }
 
-    if (payload.vat_rate_percent !== undefined && actorRole === ROLES.PM) {
+    if (payload.vat_rate_percent !== undefined && isPmOnlyRole(actorRole)) {
       throw new ApiError(
         HttpStatus.FORBIDDEN,
         'Vai trò PM không có quyền chỉnh sửa thuế suất VAT của hợp đồng',
@@ -61,7 +61,7 @@ class UpdateContract {
       );
     }
 
-    if (payload.am_advance_amount !== undefined && actorRole === ROLES.PM) {
+    if (payload.am_advance_amount !== undefined && isPmOnlyRole(actorRole)) {
       throw new ApiError(
         HttpStatus.FORBIDDEN,
         'Vai trò PM không có quyền cập nhật số tiền cấp tạm ứng AM',

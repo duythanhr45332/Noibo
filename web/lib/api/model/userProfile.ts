@@ -15,6 +15,7 @@ export interface UserProfile {
   /** @nullable */
   department?: string | null;
   role?: UserProfileRole;
+  roles?: UserProfileRole[];
   is_active?: boolean;
   created_at?: string;
   updated_at?: string;

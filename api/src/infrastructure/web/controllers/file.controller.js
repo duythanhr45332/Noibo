@@ -3,7 +3,7 @@ const path = require('path');
 const { z } = require('zod');
 const HttpStatus = require('../../../utils/http-status');
 const ApiError = require('../../../utils/api-error');
-const { ROLES } = require('../../../domain/constants/roles');
+const { isPmOnlyRole } = require('../../../domain/constants/roles');
 const PostgresFileRepository = require('../../database/PostgresFileRepository');
 const {
   UPLOAD_DIR,
@@ -107,7 +107,7 @@ class FileController {
 
       // PM không được mở file hóa đơn VAT hoặc hợp đồng tài chính nhạy cảm
       if (
-        req.user?.role === ROLES.PM &&
+        isPmOnlyRole(req.user) &&
         (fileRecord.category === 'INVOICE' || fileRecord.category === 'CONTRACT_SCAN')
       ) {
         throw new ApiError(

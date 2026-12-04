@@ -9,6 +9,7 @@ export type UserProfile = {
   full_name: string;
   department?: string | null;
   role: string;
+  roles?: string[];
   role_id?: number;
   role_code?: string;
   is_system: boolean;
@@ -56,6 +57,7 @@ export function AuthProvider({ children, initialUser = null }: { children: React
           prev &&
           prev.user_id === nextUser.user_id &&
           prev.role === nextUser.role &&
+          (prev.roles || []).join(",") === (nextUser.roles || []).join(",") &&
           prev.full_name === nextUser.full_name
             ? prev
             : nextUser

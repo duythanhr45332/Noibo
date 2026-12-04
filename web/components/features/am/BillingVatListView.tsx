@@ -130,7 +130,9 @@ export function BillingVatListView() {
   const [trancheName, setTrancheName] = React.useState("")
   const [tranchePct, setTranchePct] = React.useState("30")
   const [trancheAmount, setTrancheAmount] = React.useState("90000000")
-  const [trancheDueDate, setTrancheDueDate] = React.useState("2026-12-20")
+  const [trancheDueDate, setTrancheDueDate] = React.useState(() =>
+    new Date().toISOString().slice(0, 10)
+  )
   const [selectedMilestoneIds, setSelectedMilestoneIds] = React.useState<
     string[]
   >([])
@@ -346,12 +348,9 @@ export function BillingVatListView() {
   }
 
   const handleOpenVatModal = (row: FlattenedInstallmentRow) => {
-    const num = row.installment.vatInvoiceNumber || "0001688"
     setIssuingRow(row)
-    setVatNumberDraft(num)
-    setVatUrlDraft(
-      row.installment.vatInvoiceFileUrl || `Hoa-don-VAT-${num}.pdf`
-    )
+    setVatNumberDraft(row.installment.vatInvoiceNumber || "")
+    setVatUrlDraft(row.installment.vatInvoiceFileUrl || "")
   }
 
   const handleMarkPaid = async (row: FlattenedInstallmentRow) => {
@@ -431,7 +430,7 @@ export function BillingVatListView() {
       toast.error("Vui lòng nhập Tên đợt thanh toán")
       return
     }
-    const amt = Math.round(Number(trancheAmount) || 0)
+    const amt = Number(Number(trancheAmount || 0).toFixed(2))
     if (amt < 1000) {
       toast.error("Số tiền đợt thanh toán phải tối thiểu 1.000 VNĐ")
       return
@@ -535,10 +534,10 @@ export function BillingVatListView() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Tài chính, Hóa đơn VAT & Quỹ thưởng 50/50
+            Tài chính & Hóa đơn VAT
           </h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Thu tiền theo Mốc bàn giao (1–1 / N–1), Xuất hóa đơn VAT & Mở khóa Quỹ thưởng 50/50 (Cách B)
+            Thu tiền theo Mốc bàn giao (1–1 / N–1), Xuất hóa đơn VAT &amp; Theo dõi dôi dư ngày công
           </p>
         </div>
 
@@ -886,25 +885,34 @@ export function BillingVatListView() {
       </div>
 
       {/* =================================================================== */}
-      {/* TABLE 2: QUYẾT TOÁN QUỸ THƯỞNG 50% & DỰ PHÒNG RỦI RO 50%            */}
+      {/* TABLE 2: TỔNG HỢP DÔI DƯ NGÀY CÔNG THEO MỐC                         */}
       {/* =================================================================== */}
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#0f234a] bg-gradient-to-r from-[#0f234a] via-[#163468] to-[#1d427d] text-white flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-white">
-              2. Bảng Quyết Toán Quỹ Thưởng 50% &amp; Quỹ Dự Phòng Rủi Ro 50% Theo Mốc (Cách B)
+              2. Tổng Hợp Dôi Dư Ngày Công Theo Mốc Bàn Giao
             </h2>
             <p className="text-xs text-blue-100/90 mt-1">
-              Mỗi Mốc hoàn thành có dôi dư: 50% giữ lại vào Quỹ dự phòng rủi ro; 50% thưởng mở khóa khi khách thanh toán Đợt tương ứng và Kế toán bấm xác nhận <strong className="text-white">Đã thực chi</strong>.
+              Theo dõi số ngày công còn dư hoặc vượt trần thực tế của từng Mốc bàn giao (Trần tối đa − Thực tế tiêu).
             </p>
           </div>
           {roleView !== "PM" && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="rounded-lg border border-amber-300/60 bg-amber-400/20 px-3 py-1.5 font-medium text-amber-100 tabular-nums">
-                Chờ thực chi: <strong className="text-white">{bonusSummary.totalUnlockedBonusMd} ngày</strong>
-              </span>
               <span className="rounded-lg border border-emerald-300/60 bg-emerald-400/20 px-3 py-1.5 font-medium text-emerald-100 tabular-nums">
-                Đã thực chi 50%: <strong className="text-white">{bonusSummary.totalDisbursedBonusMd} ngày</strong>
+                Tổng dư ngày công:{" "}
+                <strong className="text-white">
+                  {(() => {
+                    const totalSurplus = Number(
+                      bonusRows
+                        .reduce((sum, r) => sum + r.four.surplusMandays, 0)
+                        .toFixed(2)
+                    )
+                    return totalSurplus > 0
+                      ? `+${totalSurplus} ngày`
+                      : `${totalSurplus} ngày`
+                  })()}
+                </strong>
               </span>
             </div>
           )}
@@ -930,18 +938,8 @@ export function BillingVatListView() {
                 <th className="py-3 px-3 text-right font-medium">
                   Dôi dư / Vượt trần
                 </th>
-                {roleView !== "PM" && (
-                  <>
-                    <th className="py-3 px-3 text-right font-medium">
-                      50% Quỹ Dự Phòng Rủi Ro
-                    </th>
-                    <th className="py-3 px-3 text-right font-medium">
-                      50% Thưởng Đội Dự Án
-                    </th>
-                  </>
-                )}
                 <th className="py-3 pl-3 pr-5 text-right font-medium sticky right-0 bg-white z-20 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
-                  Trạng thái Mở Khóa (Cách B)
+                  Trạng thái Mốc
                 </th>
               </tr>
             </thead>
@@ -994,72 +992,26 @@ export function BillingVatListView() {
                         "py-3.5 px-3 text-right tabular-nums font-semibold",
                         four.surplusMandays < 0
                           ? "text-red-600"
-                          : "text-slate-900"
+                          : four.surplusMandays > 0
+                            ? "text-emerald-700"
+                            : "text-slate-700"
                       )}
                     >
                       {four.surplusMandays > 0
-                        ? `+${four.surplusMandays} ngày`
-                        : `${four.surplusMandays} ngày`}
+                        ? `Dư +${four.surplusMandays} ngày`
+                        : four.surplusMandays < 0
+                          ? `Vượt ${Math.abs(four.surplusMandays)} ngày`
+                          : "0 ngày"}
                     </td>
-                    {roleView !== "PM" && (
-                      <>
-                        <td className="py-3.5 px-3 text-right tabular-nums text-slate-700">
-                          {four.riskReserve50Md > 0
-                            ? `+${four.riskReserve50Md} ngày`
-                            : "0 ngày"}
-                        </td>
-                        <td className="py-3.5 px-3 text-right tabular-nums font-medium text-slate-900">
-                          {four.bonusSplit50Md > 0
-                            ? `+${four.bonusSplit50Md} ngày`
-                            : "0 ngày"}
-                        </td>
-                      </>
-                    )}
-                    <td
-                      className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {four.bonusUnlockStatus === "DISBURSED" ? (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white">
+                    <td className="py-3.5 pl-3 pr-5 text-right sticky right-0 bg-white group-hover:bg-slate-50/90 shadow-[-6px_0_10px_-6px_rgba(15,23,42,0.12)]">
+                      {four.isFinished ? (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700 border border-emerald-200/70">
                           <IconCheck className="size-3.5" />
-                          Đã thực chi 50%
-                          {scopeItem.bonusDisbursedAt
-                            ? ` (${formatDateVi(scopeItem.bonusDisbursedAt)})`
-                            : ""}
+                          Hoàn thành
                         </span>
-                      ) : four.bonusUnlockStatus === "CLAWBACK_PENDING" ? (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 border border-amber-300">
-                          ⚠ Cần đối trừ (Đã Reopen)
-                        </span>
-                      ) : four.bonusUnlockStatus === "UNLOCKED" ? (
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700 border border-emerald-200/70">
-                            Đủ ĐK chi
-                          </span>
-                          <Button
-                            size="sm"
-                            disabled={!canConfirmAccountantOps}
-                            title={
-                              canConfirmAccountantOps
-                                ? "Kế toán/AM/BOD xác nhận đã chuyển khoản thực chi thưởng 50%"
-                                : "Chỉ Kế toán / AM / BOD / Admin được xác nhận thực chi"
-                            }
-                            onClick={() => {
-                              setDisbursingRow({ contract, scopeItem, four })
-                              setDisburseNoteDraft("")
-                            }}
-                            className="h-7 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white"
-                          >
-                            ✓ Xác nhận Đã chi 50%
-                          </Button>
-                        </div>
-                      ) : four.bonusUnlockStatus === "PENDING_PAYMENT" ? (
-                        <span className="inline-flex items-center rounded-md bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-                          Chờ khách thanh toán
-                        </span>
-                      ) : four.bonusUnlockStatus === "OVER_LIMIT" ? (
+                      ) : four.surplusMandays < 0 ? (
                         <span className="inline-flex items-center rounded-md bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700 border border-red-200/70">
-                          Lố trần ({four.surplusMandays} ngày)
+                          Vượt trần ({Math.abs(four.surplusMandays)} ngày)
                         </span>
                       ) : (
                         <span className="text-xs text-slate-500">
@@ -1075,7 +1027,7 @@ export function BillingVatListView() {
         </div>
         {bonusRows.length > 6 && (
           <div className="px-5 py-2 border-t border-slate-100 bg-slate-50/70 text-xs text-slate-500">
-            Hiển thị 6 / {bonusRows.length} mốc quyết toán — cuộn xuống trong bảng để xem thêm
+            Hiển thị 6 / {bonusRows.length} mốc — cuộn xuống trong bảng để xem thêm
           </div>
         )}
       </div>
@@ -1342,7 +1294,7 @@ export function BillingVatListView() {
               Thêm Đợt Thanh Toán Mới (Liên Kết 1–1 Hoặc Gộp Mốc N–1)
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Chọn 1 hoặc nhiều Mốc bàn giao (VD: xong cả M1 + M2 mới thu Đợt 1) để hệ thống tự động bật cảnh báo đòi tiền và mở khóa thưởng 50%.
+              Chọn 1 hoặc nhiều Mốc bàn giao (VD: xong cả M1 + M2 mới thu Đợt 1) để hệ thống tự động bật cảnh báo đòi tiền khi hoàn thành Mốc.
             </DialogDescription>
           </DialogHeader>
 

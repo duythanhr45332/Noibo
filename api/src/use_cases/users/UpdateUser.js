@@ -1,7 +1,13 @@
 const bcrypt = require('bcrypt');
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { ROLES, isValidRole } = require('../../domain/constants/roles');
+const {
+  ROLES,
+  isValidRole,
+  normalizeRoles,
+  getPrimaryRole,
+  hasAnyRole,
+} = require('../../domain/constants/roles');
 
 class UpdateUser {
   constructor({ userRepository, auditLogRepository, logger }) {
@@ -12,7 +18,7 @@ class UpdateUser {
 
   async execute(
     userId,
-    { full_name, department, role, new_password, actorId = null, actorRole = null }
+    { full_name, department, role, roles, new_password, actorId = null, actorRole = null }
   ) {
     const existing = await this.userRepository.findById(userId);
     if (!existing) {
@@ -20,7 +26,7 @@ class UpdateUser {
     }
 
     const hasNewPassword = Boolean(new_password && String(new_password).trim().length > 0);
-    if (hasNewPassword && actorRole !== ROLES.ADMIN) {
+    if (hasNewPassword && !hasAnyRole(actorRole, [ROLES.ADMIN])) {
       throw new ApiError(
         HttpStatus.FORBIDDEN,
         'Chỉ tài khoản ADMIN mới có quyền đổi hoặc đặt lại mật khẩu',
@@ -28,19 +34,27 @@ class UpdateUser {
       );
     }
 
-    if (role !== undefined && !isValidRole(role)) {
-      throw new ApiError(
-        HttpStatus.BAD_REQUEST,
-        'Vai trò không hợp lệ (ADMIN, BOD, ACCOUNTANT, AM, PM)',
-        'role'
-      );
+    const isUpdatingRoles = roles !== undefined || role !== undefined;
+    let nextRoles = null;
+    let nextPrimaryRole = null;
+
+    if (isUpdatingRoles) {
+      const rawRoles = Array.isArray(roles) ? roles : role !== undefined ? [role] : [];
+      if (rawRoles.length === 0 || rawRoles.some((r) => !isValidRole(r))) {
+        throw new ApiError(
+          HttpStatus.BAD_REQUEST,
+          'Vai trò không hợp lệ (ADMIN, BOD, ACCOUNTANT, AM, PM)',
+          'role'
+        );
+      }
+      nextRoles = normalizeRoles(rawRoles);
+      nextPrimaryRole = getPrimaryRole(nextRoles);
     }
 
-    if (
-      existing.role === ROLES.ADMIN &&
-      role !== undefined &&
-      role !== ROLES.ADMIN
-    ) {
+    const existingIsAdmin = hasAnyRole(existing, [ROLES.ADMIN]);
+    const nextHasAdmin = nextRoles ? hasAnyRole(nextRoles, [ROLES.ADMIN]) : existingIsAdmin;
+
+    if (existingIsAdmin && isUpdatingRoles && !nextHasAdmin) {
       if (String(actorId) === String(userId)) {
         throw new ApiError(
           HttpStatus.BAD_REQUEST,
@@ -63,8 +77,11 @@ class UpdateUser {
     if (department !== undefined) {
       patch.department = department ? String(department).trim() : null;
     }
-    if (role !== undefined) patch.role = role;
-    if (new_password && String(new_password).trim().length > 0) {
+    if (isUpdatingRoles) {
+      patch.role = nextPrimaryRole;
+      patch.roles = nextRoles;
+    }
+    if (hasNewPassword) {
       patch.password_hash = await bcrypt.hash(String(new_password), 10);
     }
 
@@ -81,11 +98,13 @@ class UpdateUser {
             full_name: existing.full_name,
             department: existing.department,
             role: existing.role,
+            roles: existing.roles || normalizeRoles(existing),
           },
           new_values: {
             full_name: safeUpdated.full_name,
             department: safeUpdated.department,
             role: safeUpdated.role,
+            roles: safeUpdated.roles || normalizeRoles(safeUpdated),
             password_reset: Boolean(patch.password_hash),
           },
           changed_by: actorId,

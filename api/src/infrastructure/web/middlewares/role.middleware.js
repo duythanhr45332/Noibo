@@ -1,12 +1,14 @@
 const HttpStatus = require('../../../utils/http-status');
+const { hasAnyRole, normalizeRoles } = require('../../../domain/constants/roles');
 
 /**
- * Role-Based Access Control (RBAC) Middleware
+ * Role-Based Access Control (RBAC) Middleware (supports multi-role users)
  * Usage: router.get('/users', authMiddleware, authorizeRoles('ADMIN', 'BOD'), ...)
  */
 const authorizeRoles = (...allowedRoles) => {
   return (req, res, next) => {
-    if (!req.user || !req.user.role) {
+    const userRoles = normalizeRoles(req.user);
+    if (!req.user || userRoles.length === 0) {
       return res.status(HttpStatus.UNAUTHORIZED).json({
         success: false,
         data: null,
@@ -21,7 +23,7 @@ const authorizeRoles = (...allowedRoles) => {
       });
     }
 
-    if (!allowedRoles.includes(req.user.role)) {
+    if (!hasAnyRole(userRoles, allowedRoles)) {
       return res.status(HttpStatus.FORBIDDEN).json({
         success: false,
         data: null,

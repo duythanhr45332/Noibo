@@ -314,6 +314,7 @@ class PostgresContractRepository {
       acceptance_note: s.acceptance_note,
       pm_note: s.pm_note,
       blocker_note: s.blocker_note,
+      start_date: s.start_date,
       due_date: s.due_date,
       last_check_date: s.last_check_date,
       finished_at: s.finished_at,
@@ -486,13 +487,13 @@ class PostgresContractRepository {
               contract_id, code, title, module_name, description, owner_pic,
               sort_order, source, vat_category, amount_before_vat,
               limit_mandays, target_mandays, estimated_mandays, handover_estimated_mandays,
-              due_date
+              start_date, due_date
             )
             VALUES (
               $1, $2, $3, $4, $5, $6,
               $7, 'BASELINE', $8, $9,
               $10, $11, $12, $13,
-              $14
+              $14, $15
             )
             RETURNING scope_item_id
           `,
@@ -505,11 +506,12 @@ class PostgresContractRepository {
             s.owner_pic || null,
             i + 1,
             s.vat_category || 'NON_VAT',
-            Math.round(Number(s.amount_before_vat || 0)),
+            Number((Number(s.amount_before_vat || 0)).toFixed(2)),
             Number(s.limit_mandays || 0),
             Number(s.target_mandays || 0),
             Number(s.estimated_mandays || 0),
             Number(s.handover_estimated_mandays || 0),
+            s.start_date || null,
             s.due_date || null,
           ]
         );

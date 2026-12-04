@@ -154,4 +154,73 @@ describe('UpdateUser Use Case', () => {
     ).rejects.toMatchObject({ status: 403, field: 'role' });
     expect(userRepository.updatePassword).not.toHaveBeenCalled();
   });
+
+  it('supports assigning multiple roles (e.g. AM + PM) and derives primary role', async () => {
+    const existing = {
+      user_id: 'u-multi-1',
+      username: 'multi.user',
+      full_name: 'Multi Role User',
+      department: 'Delivery',
+      role: 'PM',
+      roles: ['PM'],
+    };
+    const userRepository = {
+      findById: jest.fn().mockResolvedValue(existing),
+      update: jest.fn().mockImplementation(async (_id, patch) => ({
+        ...existing,
+        ...patch,
+        toSafeObject() {
+          return this;
+        },
+      })),
+    };
+    const useCase = new UpdateUser({ userRepository });
+
+    const res = await useCase.execute('u-multi-1', {
+      roles: ['PM', 'AM'],
+      actorId: 'admin-1',
+      actorRole: ['ADMIN', 'BOD'],
+    });
+
+    expect(userRepository.update).toHaveBeenCalledWith(
+      'u-multi-1',
+      expect.objectContaining({
+        role: 'AM',
+        roles: ['AM', 'PM'],
+      })
+    );
+    expect(res.role).toBe('AM');
+    expect(res.roles).toEqual(['AM', 'PM']);
+  });
+
+  it('allows multi-role user containing ADMIN (e.g. ADMIN + PM) to reset password', async () => {
+    const existing = {
+      user_id: 'u-am-1',
+      username: 'thao.am',
+      full_name: 'Thảo AM',
+      role: 'AM',
+      roles: ['AM'],
+    };
+    const userRepository = {
+      findById: jest.fn().mockResolvedValue(existing),
+      update: jest.fn().mockResolvedValue({
+        ...existing,
+        toSafeObject() {
+          return this;
+        },
+      }),
+    };
+    const useCase = new UpdateUser({ userRepository });
+
+    await useCase.execute('u-am-1', {
+      new_password: 'StrongPassword@456',
+      actorId: 'admin-pm-1',
+      actorRole: ['ADMIN', 'PM'],
+    });
+
+    expect(userRepository.update).toHaveBeenCalledWith(
+      'u-am-1',
+      expect.objectContaining({ password_hash: expect.any(String) })
+    );
+  });
 });

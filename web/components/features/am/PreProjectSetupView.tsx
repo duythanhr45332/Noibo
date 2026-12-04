@@ -13,7 +13,9 @@ import {
   IconEyeOff,
   IconFileText,
   IconLink,
+  IconLock,
   IconPlus,
+  IconRefresh,
   IconTrash,
   IconUpload,
   IconUserCheck,
@@ -97,6 +99,7 @@ interface DraftScopeRow {
   code: string
   title: string
   ownerPic: string
+  startDate: string
   dueDate: string
   amountBeforeVat: number
   vatCategory: VatCategory
@@ -125,6 +128,12 @@ interface CreditParams {
   contractVatRatePercent?: number
 }
 
+function exact2(value: number): number {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return 0
+  return Number(num.toFixed(2))
+}
+
 function computeContractTaxWithRate(
   rows: Array<Pick<DraftScopeRow, "amountBeforeVat" | "vatCategory">>,
   contractVatRatePercent?: number
@@ -135,7 +144,8 @@ function computeContractTaxWithRate(
       (sum, r) => sum + Math.max(0, Number(r.amountBeforeVat || 0)),
       0
     )
-    const totalVatTax = rate > 0 ? Math.round((totalBeforeVat * rate) / 100) : 0
+    const totalVatTax =
+      rate > 0 ? Number(((totalBeforeVat * rate) / 100).toFixed(4)) : 0
     return {
       nonVatTotal: rate === 0 ? totalBeforeVat : 0,
       vat8Base: rate === 8 ? totalBeforeVat : 0,
@@ -163,23 +173,27 @@ function computeAllowedContractMaxMandays(
 ) {
   const tax = computeContractTaxWithRate(rows, params.contractVatRatePercent)
   const baseContractValue = tax.grandTotalWithTax
-  const fixedCostAmount = Math.round(
-    (baseContractValue * params.fixedCostPercent) / 100
+  const fixedCostAmount = Number(
+    ((baseContractValue * params.fixedCostPercent) / 100).toFixed(4)
   )
-  const salesCommissionAmount = Math.round(
-    (baseContractValue * params.salesCommissionPercent) / 100
+  const salesCommissionAmount = Number(
+    ((baseContractValue * params.salesCommissionPercent) / 100).toFixed(4)
   )
-  const riskReserveAmount = Math.round(
-    (baseContractValue * params.riskReservePercent) / 100
+  const riskReserveAmount = Number(
+    ((baseContractValue * params.riskReservePercent) / 100).toFixed(4)
   )
   const creditY = Math.max(
     0,
-    baseContractValue -
-      (fixedCostAmount + salesCommissionAmount + riskReserveAmount)
+    Number(
+      (
+        baseContractValue -
+        (fixedCostAmount + salesCommissionAmount + riskReserveAmount)
+      ).toFixed(4)
+    )
   )
   const allowedMaxMandays =
     params.standardMandayRate > 0
-      ? Math.floor(creditY / params.standardMandayRate)
+      ? exact2(creditY / params.standardMandayRate)
       : 0
   return {
     baseContractValue,
@@ -192,15 +206,15 @@ function computeAllowedContractMaxMandays(
 }
 
 function computeCompressedTarget(limitMd: number, compressionPct: number): number {
-  const limit = Math.max(0, Math.round(Number(limitMd) || 0))
+  const limit = Math.max(0, exact2(Number(limitMd) || 0))
   if (limit === 0) return 0
   const pct = Math.min(100, Math.max(10, Number(compressionPct) || 80))
-  return Math.min(limit, Math.max(1, Math.round((limit * pct) / 100)))
+  return Math.min(limit, exact2((limit * pct) / 100))
 }
 
 /**
- * Tự động phân bổ tổng trần Limit (= floor(Credit Y / Đơn giá)) theo tỷ trọng Phân bổ tiền,
- * bảo đảm tổng Limit các Mốc đúng bằng allowedMaxMandays (không thất thoát làm tròn)
+ * Tự động phân bổ tổng trần Limit (= Credit Y / Đơn giá) theo tỷ trọng Phân bổ tiền,
+ * giữ chính xác đến 2 chữ số thập phân (không làm tròn số nguyên)
  * và tự tính Target = Limit * tỷ lệ nén AM.
  */
 function distributeScopeLimitsAndTargets(
@@ -214,24 +228,20 @@ function distributeScopeLimitsAndTargets(
 
   const exactShares = rows.map((_, i) =>
     totalWeight > 0
-      ? (weights[i] / totalWeight) * allowedMaxMandays
-      : allowedMaxMandays / rows.length
+      ? exact2((weights[i] / totalWeight) * allowedMaxMandays)
+      : exact2(allowedMaxMandays / rows.length)
   )
-  const allocated = exactShares.map((s) => Math.floor(s))
-  let remainder =
-    allowedMaxMandays - allocated.reduce((sum, val) => sum + val, 0)
-
-  const orderByRemainder = exactShares
-    .map((s, idx) => ({ idx, frac: s - allocated[idx] }))
-    .sort((a, b) => b.frac - a.frac)
-
-  for (let i = 0; i < orderByRemainder.length && remainder > 0; i++) {
-    allocated[orderByRemainder[i].idx] += 1
-    remainder -= 1
+  const sumShares = exact2(exactShares.reduce((s, v) => s + v, 0))
+  const diff = exact2(allowedMaxMandays - sumShares)
+  if (exactShares.length > 0 && diff !== 0) {
+    exactShares[exactShares.length - 1] = Math.max(
+      0,
+      exact2(exactShares[exactShares.length - 1] + diff)
+    )
   }
 
   return rows.map((r, idx) => {
-    const limitMandays = Math.max(0, allocated[idx])
+    const limitMandays = Math.max(0, exactShares[idx] ?? 0)
     return {
       ...r,
       limitMandays,
@@ -247,7 +257,7 @@ const INITIAL_DRAFT_FINANCIAL_PARAMS: CreditParams = {
   fixedCostPercent: 13,
   salesCommissionPercent: 9,
   riskReservePercent: 25,
-  standardMandayRate: 2_500_000,
+  standardMandayRate: 0,
   bufferCompressionPercent: 80,
 }
 
@@ -255,43 +265,102 @@ const INITIAL_DRAFT_SCOPE_ROWS: DraftScopeRow[] = [
   {
     id: "s-1",
     code: "MỐC-01",
-    title: "Mốc 1 (Foundation): Huấn luyện dữ liệu pháp lý & Vector DB Core",
-    ownerPic: "Anh Du (Lead Foundation)",
-    dueDate: "2026-11-25",
-    amountBeforeVat: 220_000_000,
+    title: "",
+    ownerPic: "",
+    startDate: "",
+    dueDate: "",
+    amountBeforeVat: 0,
     vatCategory: "NON_VAT",
-    limitMandays: 48,
-    targetMandays: 38,
-    estimatedMandays: 25,
-    handoverEstimatedMandays: 1,
-  },
-  {
-    id: "s-2",
-    code: "MỐC-02",
-    title: "Mốc 2 (Core): Tích hợp Chatbot vào Zalo OA, Fanpage và App Sale",
-    ownerPic: "Chị Giang (PM Tổng)",
-    dueDate: "2026-12-25",
-    amountBeforeVat: 180_000_000,
-    vatCategory: "NON_VAT",
-    limitMandays: 39,
-    targetMandays: 31,
-    estimatedMandays: 21,
-    handoverEstimatedMandays: 1,
-  },
-  {
-    id: "s-3",
-    code: "MỐC-03",
-    title: "Mốc 3 (Đào tạo & Bàn giao): Đào tạo UAT, Hướng dẫn vận hành & Nghiệm thu",
-    ownerPic: "Anh Thanh (Phụ trách Đào tạo & UAT)",
-    dueDate: "2027-01-25",
-    amountBeforeVat: 100_000_000,
-    vatCategory: "NON_VAT",
-    limitMandays: 21,
-    targetMandays: 18,
-    estimatedMandays: 13,
-    handoverEstimatedMandays: 4,
+    limitMandays: 0,
+    targetMandays: 0,
+    estimatedMandays: 0,
+    handoverEstimatedMandays: 0,
   },
 ]
+
+function computeScopeWeightsPercent(
+  rows: DraftScopeRow[],
+  targetTotal = 100
+): number[] {
+  if (rows.length === 0) return []
+  const safeTarget = Math.max(0, exact2(Number(targetTotal) || 0))
+  if (safeTarget === 0) return rows.map(() => 0)
+
+  const totalAmount = rows.reduce(
+    (sum, r) => sum + Math.max(0, Number(r.amountBeforeVat || 0)),
+    0
+  )
+  const totalLimit = rows.reduce(
+    (sum, r) => sum + Math.max(0, Number(r.limitMandays || 0)),
+    0
+  )
+  const shares = rows.map((r) => {
+    if (totalAmount > 0)
+      return exact2((Math.max(0, Number(r.amountBeforeVat || 0)) / totalAmount) * safeTarget)
+    if (totalLimit > 0)
+      return exact2((Math.max(0, Number(r.limitMandays || 0)) / totalLimit) * safeTarget)
+    return exact2(safeTarget / rows.length)
+  })
+  const sumShares = exact2(shares.reduce((s, v) => s + v, 0))
+  const diff = exact2(safeTarget - sumShares)
+  if (shares.length > 0 && diff !== 0) {
+    shares[shares.length - 1] = Math.max(0, exact2(shares[shares.length - 1] + diff))
+  }
+  return shares
+}
+
+function buildInstallmentsFromScopeRows(
+  rows: DraftScopeRow[],
+  fallbackStartDate: string,
+  fallbackEndDate: string,
+  options?: {
+    advancePercent?: number
+    advanceName?: string
+    advanceDueDate?: string
+  }
+): DraftInstallmentRow[] {
+  const defaultAdvancePct = rows.length > 0 ? 30 : 100
+  const requestedAdvance =
+    options?.advancePercent !== undefined && options.advancePercent > 0
+      ? exact2(options.advancePercent)
+      : defaultAdvancePct
+  const advancePct =
+    rows.length > 0
+      ? Math.min(99.99, Math.max(0.01, requestedAdvance))
+      : Math.min(100, Math.max(0.01, requestedAdvance))
+  const remainingPct = Math.max(0, exact2(100 - advancePct))
+
+  const advanceTranche: DraftInstallmentRow = {
+    id: "d-1-advance",
+    name:
+      options?.advanceName?.trim() ||
+      "Đợt 1: Tạm ứng trước khi bắt đầu dự án",
+    percentage: advancePct,
+    dueDate: options?.advanceDueDate || fallbackStartDate || "",
+    linkedMilestoneId: "",
+    linkedMilestoneIds: [],
+    triggerMilestoneName: "Thanh toán tạm ứng trước khi bắt đầu dự án",
+  }
+
+  if (rows.length === 0) return [advanceTranche]
+
+  const weights = computeScopeWeightsPercent(rows, remainingPct)
+  const milestoneTranches: DraftInstallmentRow[] = rows.map((row, idx) => {
+    const cleanTitle = row.title.trim()
+    const suffix = cleanTitle ? ` — ${cleanTitle}` : ""
+    return {
+      id: `d-sync-${idx + 2}-${row.id}`,
+      name: `Đợt ${idx + 2}: ${row.code}${suffix}`,
+      percentage: weights[idx] ?? 0,
+      dueDate: row.dueDate || fallbackEndDate || "",
+      linkedMilestoneId: row.id,
+      linkedMilestoneIds: [row.id],
+      triggerMilestoneName: `Hoàn thành ${row.code}${cleanTitle ? ` (${cleanTitle})` : ""}`,
+    }
+  })
+
+  return [advanceTranche, ...milestoneTranches]
+}
 
 interface PreProjectSetupViewProps {
   mode?: "create" | "detail"
@@ -361,27 +430,25 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     const suffix = String(now.getTime()).slice(-3)
     return `HĐ-${y}-${m}${d}-${suffix}`
   })
-  const [contractName, setContractName] = React.useState(
-    "HĐ Xây dựng Chatbot AI Tư vấn Pháp lý & Giỏ hàng BĐS"
-  )
+  const [contractName, setContractName] = React.useState("")
   const [pmOwner, setPmOwner] = React.useState("")
-  const [startDate, setStartDate] = React.useState("2026-11-01")
-  const [expectedEndDate, setExpectedEndDate] = React.useState("2027-01-30")
-  const [googleDriveUrlDraft, setGoogleDriveUrlDraft] = React.useState(
-    "https://drive.google.com/drive/folders/1DX-AI-Chatbot-2026"
+  const [startDate, setStartDate] = React.useState(() =>
+    new Date().toISOString().slice(0, 10)
   )
+  const [expectedEndDate, setExpectedEndDate] = React.useState("")
+  const [googleDriveUrlDraft, setGoogleDriveUrlDraft] = React.useState("")
 
   // Checklist 4 điều kiện trước khi Kick-off (Create Mode)
   const [draftChecklist, setDraftChecklist] = React.useState<PreKickoffChecklist>({
-    driveRootCreated: true,
-    driveTeamDocCreated: true,
-    driveSharedDocCreated: true,
-    drivePermissionsGranted: true,
-    pmConfirmedScope: true,
-    kickoffTimelineConfirmed: true,
-    kickoffDate: "2026-11-01",
-    handoverEstimateConfirmed: true,
-    handoverEstimateMandays: 5,
+    driveRootCreated: false,
+    driveTeamDocCreated: false,
+    driveSharedDocCreated: false,
+    drivePermissionsGranted: false,
+    pmConfirmedScope: false,
+    kickoffTimelineConfirmed: false,
+    kickoffDate: "",
+    handoverEstimateConfirmed: false,
+    handoverEstimateMandays: 0,
   })
 
   // Tài liệu lưu trữ trực tiếp trên hệ thống (Create Mode)
@@ -421,39 +488,12 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
   const [installments, setInstallments] = React.useState<DraftInstallmentRow[]>([
     {
       id: "d-1",
-      name: "Đợt 1: Tạm ứng ngay sau khi ký HĐ (30%)",
-      percentage: 30,
-      dueDate: "2026-11-05",
+      name: "Đợt 1: Tạm ứng trước khi bắt đầu dự án",
+      percentage: 0,
+      dueDate: "",
       linkedMilestoneId: "",
       linkedMilestoneIds: [],
-      triggerMilestoneName: "Ký Hợp đồng & Hoàn tất Checklist Kick-off",
-    },
-    {
-      id: "d-2",
-      name: "Đợt 2: Thanh toán khi hoàn thành Mốc 1 - Foundation (30%)",
-      percentage: 30,
-      dueDate: "2026-11-28",
-      linkedMilestoneId: "s-1",
-      linkedMilestoneIds: ["s-1"],
-      triggerMilestoneName: "Hoàn thành Mốc 1: Foundation",
-    },
-    {
-      id: "d-3",
-      name: "Đợt 3: Thanh toán khi hoàn thành Mốc 2 - Core (20%)",
-      percentage: 20,
-      dueDate: "2026-12-28",
-      linkedMilestoneId: "s-2",
-      linkedMilestoneIds: ["s-2"],
-      triggerMilestoneName: "Hoàn thành Mốc 2: Core Chatbot",
-    },
-    {
-      id: "d-4",
-      name: "Đợt 4: Tất toán khi hoàn thành Mốc 3 - Đào tạo & Nghiệm thu (20%)",
-      percentage: 20,
-      dueDate: "2027-01-30",
-      linkedMilestoneId: "s-3",
-      linkedMilestoneIds: ["s-3"],
-      triggerMilestoneName: "Hoàn thành Mốc 3: Đào tạo & Bàn giao",
+      triggerMilestoneName: "Thanh toán tạm ứng trước khi bắt đầu dự án",
     },
   ])
 
@@ -670,11 +710,11 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
       : 0
 
   const effectiveFixedCost = isCreateMode
-    ? Math.round((baseContractValue * fixedCostPercent) / 100)
+    ? Number(((baseContractValue * fixedCostPercent) / 100).toFixed(4))
     : activeContract?.fixedCostAllocation || 0
 
   const effectiveSalesComm = isCreateMode
-    ? Math.round((baseContractValue * salesCommissionPercent) / 100)
+    ? Number(((baseContractValue * salesCommissionPercent) / 100).toFixed(4))
     : activeContract?.salesCommissionAmount || 0
 
   const effectiveRiskPercent = isCreateMode
@@ -685,10 +725,29 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     (fixedCostPercent + salesCommissionPercent + effectiveRiskPercent).toFixed(2)
   )
 
-  const riskReserveAmount = Math.round((baseContractValue * effectiveRiskPercent) / 100)
+  const riskReserveAmount = Number(
+    ((baseContractValue * effectiveRiskPercent) / 100).toFixed(4)
+  )
   const creditY = Math.max(
     0,
-    baseContractValue - (effectiveFixedCost + effectiveSalesComm + riskReserveAmount)
+    Number(
+      (
+        baseContractValue -
+        (effectiveFixedCost + effectiveSalesComm + riskReserveAmount)
+      ).toFixed(4)
+    )
+  )
+
+  const formatExactMoney = React.useCallback(
+    (amount: number) => {
+      if (hidePrice) return "•••••••• đ"
+      const clean = Number(Number(amount || 0).toFixed(4))
+      return `${clean.toLocaleString("vi-VN", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 4,
+      })} đ`
+    },
+    [hidePrice]
   )
 
   const displayedScopeRows: DraftScopeRow[] = isCreateMode
@@ -699,7 +758,8 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
         id: s.id,
         code: s.code,
         title: s.title,
-        ownerPic: s.ownerPic || activeContract?.pmOwner || "Chị Giang (PM Tổng)",
+        ownerPic: s.ownerPic || activeContract?.pmOwner || "PM Dự án",
+        startDate: s.startDate || activeContract?.startDate || "",
         dueDate: s.dueDate || activeContract?.expectedEndDate || "",
         amountBeforeVat: s.amountBeforeVat,
         vatCategory: s.vatCategory,
@@ -718,35 +778,36 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     [isCreateMode, createTaxBreakdown, displayedScopeRows, activeContract?.vatRatePercent]
   )
 
-  const totalScopeLimitMd = displayedScopeRows.reduce(
-    (s, r) => s + Number(r.limitMandays || 0),
-    0
+  const totalScopeLimitMd = exact2(
+    displayedScopeRows.reduce((s, r) => s + Number(r.limitMandays || 0), 0)
   )
-  const totalScopeTargetMd = displayedScopeRows.reduce(
-    (s, r) => s + Number(r.targetMandays || 0),
-    0
+  const totalScopeTargetMd = exact2(
+    displayedScopeRows.reduce((s, r) => s + Number(r.targetMandays || 0), 0)
   )
-  const totalScopeEstimatedMd = displayedScopeRows.reduce(
-    (s, r) => s + Number(r.estimatedMandays || 0),
-    0
+  const totalScopeEstimatedMd = exact2(
+    displayedScopeRows.reduce((s, r) => s + Number(r.estimatedMandays || 0), 0)
   )
-  const totalHandoverEstimatedMd = displayedScopeRows.reduce(
-    (s, r) => s + Number(r.handoverEstimatedMandays || 0),
-    0
+  const totalHandoverEstimatedMd = exact2(
+    displayedScopeRows.reduce(
+      (s, r) => s + Number(r.handoverEstimatedMandays || 0),
+      0
+    )
   )
 
   const allowedCreateMaxMandays =
-    effectiveRate > 0 ? Math.floor(creditY / effectiveRate) : 0
+    effectiveRate > 0 ? exact2(creditY / effectiveRate) : 0
   const allowedTotalMaxMandays = isCreateMode
     ? allowedCreateMaxMandays
-    : (effectiveRate > 0
-      ? Math.floor(
-        Math.max(
-          0,
-          (detailMetrics?.baseInternalCreditVnd || 0) / effectiveRate
-        )
+    : exact2(
+        (effectiveRate > 0
+          ? exact2(
+              Math.max(
+                0,
+                (detailMetrics?.baseInternalCreditVnd || 0) / effectiveRate
+              )
+            )
+          : 0) + (activeContract?.upsellAddedMandays || 0)
       )
-      : 0) + (activeContract?.upsellAddedMandays || 0)
 
   const maxMandays = isCreateMode
     ? totalScopeLimitMd
@@ -756,7 +817,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     ? totalScopeTargetMd
     : detailMetrics?.effectiveTargetMandays || activeContract?.amTargetMandays || 0
 
-  const amBufferMandays = Math.max(0, maxMandays - amTargetMandays)
+  const amBufferMandays = Math.max(0, exact2(maxMandays - amTargetMandays))
 
   const applyFinancialRecalc = (
     nextRows: DraftScopeRow[],
@@ -793,7 +854,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
       0
     )
     if (nextTotalLimit > 0 && nextCreditY > 0) {
-      setStandardMandayRate(Math.floor(nextCreditY / nextTotalLimit))
+      setStandardMandayRate(Number((nextCreditY / nextTotalLimit).toFixed(2)))
     } else {
       setStandardMandayRate(0)
     }
@@ -808,16 +869,16 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
       toast.error("Credit Y đang ≤ 0 VNĐ — vui lòng kiểm tra lại giá trị HĐ và các khoản khấu trừ")
       return
     }
-    const nextRate = Math.floor(creditY / totalScopeLimitMd)
-    if (nextRate < 100_000) {
+    const nextRate = Number((creditY / totalScopeLimitMd).toFixed(2))
+    if (nextRate <= 0) {
       toast.error(
-        `Đơn giá quy đổi (${nextRate.toLocaleString("vi-VN")} đ/MD) nhỏ hơn mức tối thiểu 100.000 đ/MD. Vui lòng giảm Tổng Limit hoặc tăng Credit Y.`
+        "Đơn giá quy đổi phải lớn hơn 0 đ/MD. Vui lòng kiểm tra lại Limit hoặc Credit Y."
       )
       return
     }
     setStandardMandayRate(nextRate)
     toast.success(
-      `Đã tính lại Đơn giá 1 MD = ${formatMoney(nextRate)}/MD (${formatMoney(creditY)} ÷ ${totalScopeLimitMd} MD)`
+      `Đã tính lại Đơn giá 1 MD = ${formatExactMoney(nextRate)}/MD (${formatExactMoney(creditY)} ÷ ${totalScopeLimitMd} MD)`
     )
   }
 
@@ -834,12 +895,14 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     }
   }
 
-  const totalInstallmentPercent = isCreateMode
-    ? installments.reduce((sum, i) => sum + Number(i.percentage || 0), 0)
-    : (activeContract?.installments || []).reduce(
-      (sum, i) => sum + Number(i.percentage || 0),
-      0
-    )
+  const totalInstallmentPercent = exact2(
+    isCreateMode
+      ? installments.reduce((sum, i) => sum + Number(i.percentage || 0), 0)
+      : (activeContract?.installments || []).reduce(
+          (sum, i) => sum + Number(i.percentage || 0),
+          0
+        )
+  )
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -895,40 +958,125 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
 
   const handleAddScopeRow = () => {
     const nextIdx = scopeRows.length + 1
+    const prevRow = scopeRows[scopeRows.length - 1]
+    const defaultStartDate = prevRow?.dueDate || startDate
+    const defaultDueDate =
+      expectedEndDate && (!defaultStartDate || expectedEndDate >= defaultStartDate)
+        ? expectedEndDate
+        : defaultStartDate
     const nextRows: DraftScopeRow[] = [
       ...scopeRows,
       {
         id: `s-${Date.now()}`,
         code: `MỐC-0${nextIdx}`,
-        title: `Mốc ${nextIdx}: Hạng mục bàn giao kỹ thuật #${nextIdx}`,
-        ownerPic: pmOwner || "PM Dự án",
-        dueDate: expectedEndDate,
-        amountBeforeVat: 50_000_000,
+        title: "",
+        ownerPic: pmOwner || "",
+        startDate: defaultStartDate || "",
+        dueDate: defaultDueDate || "",
+        amountBeforeVat: 0,
         vatCategory: "NON_VAT",
         limitMandays: 0,
         targetMandays: 0,
-        estimatedMandays: 12,
-        handoverEstimatedMandays: 2,
+        estimatedMandays: 0,
+        handoverEstimatedMandays: 0,
       },
     ]
-    applyFinancialRecalc(nextRows)
+    setScopeRows(nextRows)
+    syncRateFromCreditAndRows(nextRows)
+  }
+
+  const advanceInstallmentPercent = Math.min(
+    100,
+    Math.max(0, Number(installments[0]?.percentage || 0))
+  )
+  const remainingPercentAfterAdvance = Math.max(
+    0,
+    100 - advanceInstallmentPercent
+  )
+
+  const scopeWeightsPercent = React.useMemo(
+    () => computeScopeWeightsPercent(scopeRows, remainingPercentAfterAdvance),
+    [scopeRows, remainingPercentAfterAdvance]
+  )
+
+  const scopeWeightById = React.useMemo(() => {
+    const map = new Map<string, number>()
+    scopeRows.forEach((r, idx) => {
+      map.set(r.id, scopeWeightsPercent[idx] ?? 0)
+    })
+    return map
+  }, [scopeRows, scopeWeightsPercent])
+
+  const handleSyncInstallmentsFromMilestones = () => {
+    if (scopeRows.length === 0) {
+      toast.error("Chưa có Mốc bàn giao ở Bước 2 để đồng bộ")
+      return
+    }
+    const existingAdvance = installments[0]
+    const keepAdvancePct =
+      existingAdvance &&
+      Number(existingAdvance.percentage || 0) > 0 &&
+      Number(existingAdvance.percentage || 0) < 100
+        ? Number(existingAdvance.percentage)
+        : 30
+    const synced = buildInstallmentsFromScopeRows(
+      scopeRows,
+      startDate,
+      expectedEndDate,
+      {
+        advancePercent: keepAdvancePct,
+        advanceName:
+          existingAdvance?.name &&
+          !/^Đợt 1:\s*MỐC-/.test(existingAdvance.name.trim())
+            ? existingAdvance.name
+            : "Đợt 1: Tạm ứng trước khi bắt đầu dự án",
+        advanceDueDate: existingAdvance?.dueDate || startDate,
+      }
+    )
+    setInstallments(synced)
+    toast.success(
+      `Đã đồng bộ Đợt 1 Tạm ứng (${keepAdvancePct}%) + ${scopeRows.length} Đợt theo Mốc Bước 2 (${100 - keepAdvancePct}%) — Tổng 100%`
+    )
   }
 
   const handleAddInstallmentRow = () => {
     const currentSum = totalInstallmentPercent
     const suggestedRemaining = Math.max(0, 100 - currentSum)
     const nextIndex = installments.length + 1
-    const firstId = scopeRows[0]?.id || ""
+    const usedIds = new Set(
+      installments.flatMap((inst) =>
+        inst.linkedMilestoneIds.length > 0
+          ? inst.linkedMilestoneIds
+          : inst.linkedMilestoneId
+            ? [inst.linkedMilestoneId]
+            : []
+      )
+    )
+    const nextUnlinkedScope = scopeRows.find((s) => !usedIds.has(s.id))
+    const pickedScope = nextUnlinkedScope || scopeRows[0]
+    const pickedId = pickedScope?.id || ""
+    const pickedWeight = pickedId ? (scopeWeightById.get(pickedId) ?? 0) : 0
+    const nextPct =
+      suggestedRemaining > 0
+        ? nextUnlinkedScope && pickedWeight > 0 && pickedWeight <= suggestedRemaining
+          ? pickedWeight
+          : suggestedRemaining
+        : 0
+    const cleanTitle = pickedScope?.title?.trim() || ""
     setInstallments([
       ...installments,
       {
         id: `d-${Date.now()}`,
-        name: `Đợt ${nextIndex}: Thanh toán theo tiến độ dòng tiền`,
-        percentage: suggestedRemaining || 20,
-        dueDate: expectedEndDate,
-        linkedMilestoneId: firstId,
-        linkedMilestoneIds: firstId ? [firstId] : [],
-        triggerMilestoneName: `Hoàn thành Mốc liên kết đợt ${nextIndex}`,
+        name: pickedScope
+          ? `Đợt ${nextIndex}: ${pickedScope.code}${cleanTitle ? ` — ${cleanTitle}` : ""}`
+          : `Đợt ${nextIndex}`,
+        percentage: nextPct,
+        dueDate: pickedScope?.dueDate || expectedEndDate || "",
+        linkedMilestoneId: pickedId,
+        linkedMilestoneIds: pickedId ? [pickedId] : [],
+        triggerMilestoneName: pickedScope
+          ? `Hoàn thành ${pickedScope.code}${cleanTitle ? ` (${cleanTitle})` : ""}`
+          : `Hoàn thành Mốc liên kết đợt ${nextIndex}`,
       },
     ])
   }
@@ -986,6 +1134,17 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
       toast.error("Vui lòng nhập Mã hợp đồng và Tên hợp đồng/dự án")
       return
     }
+    if (!startDate || !expectedEndDate) {
+      toast.error("Vui lòng chọn Ngày bắt đầu và Ngày kết thúc dự kiến")
+      return
+    }
+    const emptyTitleScope = scopeRows.find((r) => !r.title.trim())
+    if (emptyTitleScope) {
+      toast.error(
+        `Vui lòng nhập Tên hạng mục cho ${emptyTitleScope.code || "Mốc bàn giao"}`
+      )
+      return
+    }
     if (standardMandayRate <= 0) {
       toast.error("Đơn giá 1 Manday chuẩn phải lớn hơn 0 VNĐ")
       return
@@ -1002,6 +1161,15 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     if (invalidTargetRow) {
       toast.error(
         `Mức giao PM (Target) của ${invalidTargetRow.code} (${invalidTargetRow.targetMandays} MD) không được vượt Limit (${invalidTargetRow.limitMandays} MD)!`
+      )
+      return
+    }
+    const invalidDateRow = scopeRows.find(
+      (r) => r.startDate && r.dueDate && r.dueDate < r.startDate
+    )
+    if (invalidDateRow) {
+      toast.error(
+        `${invalidDateRow.code}: Ngày kết thúc (${formatDateVi(invalidDateRow.dueDate)}) không được nhỏ hơn Ngày bắt đầu (${formatDateVi(invalidDateRow.startDate)})!`
       )
       return
     }
@@ -1040,8 +1208,8 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
           start_date: startDate,
           end_date: expectedEndDate,
           check_cycle_days: 2,
-          fixed_cost_allocation: effectiveFixedCost,
-          sales_commission_amount: effectiveSalesComm,
+          fixed_cost_allocation: exact2(effectiveFixedCost),
+          sales_commission_amount: exact2(effectiveSalesComm),
           risk_reserve_percent: riskReservePercent,
           standard_manday_rate: standardMandayRate,
           compression_ratio: bufferCompressionPercent / 100,
@@ -1063,7 +1231,8 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
             target_mandays: Math.max(0, Number(r.targetMandays ?? 0)),
             estimated_mandays: Math.max(0, Number(r.estimatedMandays ?? 0)),
             handover_estimated_mandays: 0,
-            due_date: r.dueDate || expectedEndDate,
+            start_date: r.startDate || null,
+            due_date: r.dueDate || null,
           })),
           installments: installments.map((inst, idx) => ({
             code: `DOT-${idx + 1}`,
@@ -1072,11 +1241,13 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
             percentage: Number(inst.percentage || 0),
             due_date: inst.dueDate || null,
             linked_milestone_keys:
-              inst.linkedMilestoneIds.length > 0
-                ? inst.linkedMilestoneIds
-                : inst.linkedMilestoneId
-                  ? [inst.linkedMilestoneId]
-                  : [],
+              idx === 0
+                ? []
+                : inst.linkedMilestoneIds.length > 0
+                  ? inst.linkedMilestoneIds
+                  : inst.linkedMilestoneId
+                    ? [inst.linkedMilestoneId]
+                    : [],
           })),
         },
       })
@@ -1133,21 +1304,106 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     effectiveChecklist.handoverEstimateConfirmed,
   ].filter(Boolean).length
 
-  const isStep1Valid = Boolean(
-    customerId && contractCode.trim() && contractName.trim()
-  )
-  const isStep2Valid =
-    scopeRows.length > 0 &&
-    standardMandayRate > 0 &&
-    totalScopeLimitMd <= allowedCreateMaxMandays &&
-    !scopeRows.some((r) => Number(r.targetMandays) > Number(r.limitMandays))
-  const isStep3Valid = Boolean(
-    installments[0] &&
-    Number(installments[0].percentage || 0) > 0 &&
-    totalInstallmentPercent === 100
-  )
+  const step1MissingReasons: string[] = []
+  if (!customerId) step1MissingReasons.push("Khách hàng")
+  if (!contractCode.trim()) step1MissingReasons.push("Mã HĐ")
+  if (!contractName.trim()) step1MissingReasons.push("Tên dự án")
+  if (!startDate) step1MissingReasons.push("Ngày bắt đầu")
+  if (!expectedEndDate) {
+    step1MissingReasons.push("Ngày kết thúc")
+  } else if (startDate && expectedEndDate < startDate) {
+    step1MissingReasons.push("Ngày kết thúc phải >= Ngày bắt đầu")
+  }
+  const isStep1Valid = step1MissingReasons.length === 0
+
+  const step2MissingReasons: string[] = []
+  if (scopeRows.length === 0) step2MissingReasons.push("Ít nhất 1 Mốc bàn giao")
+  if (scopeRows.some((r) => !r.title.trim())) {
+    step2MissingReasons.push("Tên hạng mục của các Mốc")
+  }
+  if (standardMandayRate <= 0) step2MissingReasons.push("Đơn giá 1 MD > 0")
+  if (displayedTaxBreakdown.grandTotalWithTax <= 0 && totalScopeLimitMd <= 0) {
+    step2MissingReasons.push("Phân bổ tiền / Limit MD > 0")
+  }
+  if (totalScopeLimitMd > allowedCreateMaxMandays) {
+    step2MissingReasons.push(
+      `Tổng Limit vượt trần Credit Y (${totalScopeLimitMd}/${allowedCreateMaxMandays} MD)`
+    )
+  }
+  if (scopeRows.some((r) => Number(r.targetMandays) > Number(r.limitMandays))) {
+    step2MissingReasons.push("Target không được vượt Limit")
+  }
+  if (scopeRows.some((r) => Boolean(r.startDate && r.dueDate && r.dueDate < r.startDate))) {
+    step2MissingReasons.push("Hạn Mốc: Đến ngày phải >= Từ ngày")
+  }
+  const isStep2Valid = isStep1Valid && step2MissingReasons.length === 0
+
+  const step3MissingReasons: string[] = []
+  if (!installments[0] || Number(installments[0].percentage || 0) <= 0) {
+    step3MissingReasons.push("Đợt 1 tạm ứng > 0%")
+  }
+  if (totalInstallmentPercent !== 100) {
+    step3MissingReasons.push(`Tổng đợt thanh toán phải đủ 100% (hiện ${totalInstallmentPercent}%)`)
+  }
+  if (installments.some((d) => !d.name.trim())) {
+    step3MissingReasons.push("Tên các đợt thanh toán")
+  }
+  const isStep3Valid = isStep1Valid && isStep2Valid && step3MissingReasons.length === 0
+
+  const canAccessStep2 = isStep1Valid
+  const canAccessStep3 = isStep1Valid && isStep2Valid
 
   const handleGoToStep = (nextStep: 1 | 2 | 3) => {
+    if (nextStep === 2 && !canAccessStep2) {
+      toast.error(
+        `Bước 2 đang khóa — Vui lòng hoàn thành Bước 1 trước (thiếu: ${step1MissingReasons.join(", ")})`
+      )
+      return
+    }
+    if (nextStep === 3 && !canAccessStep3) {
+      toast.error(
+        !canAccessStep2
+          ? "Bước 3 đang khóa — Vui lòng hoàn thành Bước 2 trước"
+          : `Bước 3 đang khóa — Vui lòng hoàn thành Bước 2 trước (thiếu: ${step2MissingReasons.join(", ")})`
+      )
+      return
+    }
+    if (nextStep === 2 && isCreateMode && (startDate || expectedEndDate)) {
+      setScopeRows((prev) =>
+        prev.map((row, index) =>
+          index === 0 && !row.startDate && !row.dueDate
+            ? {
+                ...row,
+                startDate: startDate || "",
+                dueDate: expectedEndDate || "",
+              }
+            : row
+        )
+      )
+    }
+    if (nextStep === 3 && isCreateMode && scopeRows.length > 0) {
+      const existingAdvance = installments[0]
+      const keepAdvancePct =
+        existingAdvance &&
+        Number(existingAdvance.percentage || 0) > 0 &&
+        Number(existingAdvance.percentage || 0) < 100
+          ? Number(existingAdvance.percentage)
+          : 30
+      const keepAdvanceName =
+        existingAdvance?.name &&
+        !/^Đợt 1:\s*MỐC-/.test(existingAdvance.name.trim())
+          ? existingAdvance.name
+          : "Đợt 1: Tạm ứng trước khi bắt đầu dự án"
+      const keepAdvanceDueDate = existingAdvance?.dueDate || startDate
+
+      setInstallments(
+        buildInstallmentsFromScopeRows(scopeRows, startDate, expectedEndDate, {
+          advancePercent: keepAdvancePct,
+          advanceName: keepAdvanceName,
+          advanceDueDate: keepAdvanceDueDate,
+        })
+      )
+    }
     setWizardStep(nextStep)
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "smooth" })
@@ -1156,34 +1412,19 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
 
   const handleNextStep = () => {
     if (wizardStep === 1) {
-      if (!customerId) {
-        toast.error("Vui lòng chọn hoặc tạo mới một Khách hàng trước khi sang Bước 2")
-        return
-      }
-      if (!contractCode.trim() || !contractName.trim()) {
-        toast.error("Vui lòng nhập đầy đủ Mã hợp đồng và Tên Hợp đồng / Dự án")
+      if (!isStep1Valid) {
+        toast.error(
+          `Vui lòng hoàn thành Bước 1 trước khi sang Bước 2 (thiếu: ${step1MissingReasons.join(", ")})`
+        )
         return
       }
       handleGoToStep(2)
       return
     }
     if (wizardStep === 2) {
-      if (standardMandayRate <= 0) {
-        toast.error("Đơn giá 1 Manday chuẩn phải lớn hơn 0 VNĐ")
-        return
-      }
-      if (totalScopeLimitMd > allowedCreateMaxMandays) {
+      if (!isStep2Valid) {
         toast.error(
-          `Tổng Limit các Mốc (${totalScopeLimitMd} MD) đang vượt trần Credit Y (${allowedCreateMaxMandays} MD). Hãy bấm "Chia lại Đơn giá theo Limit" hoặc điều chỉnh Limit.`
-        )
-        return
-      }
-      const invalidTargetRow = scopeRows.find(
-        (r) => Number(r.targetMandays) > Number(r.limitMandays)
-      )
-      if (invalidTargetRow) {
-        toast.error(
-          `Target của ${invalidTargetRow.code} (${invalidTargetRow.targetMandays} MD) không được vượt Limit (${invalidTargetRow.limitMandays} MD)`
+          `Vui lòng hoàn thành Bước 2 trước khi sang Bước 3 (thiếu: ${step2MissingReasons.join(", ")})`
         )
         return
       }
@@ -1197,36 +1438,52 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
     subtitle: string
     badge: string
     isReady: boolean
+    isLocked: boolean
+    lockReason?: string
     hasWarning?: boolean
   }> = [
       {
         step: 1,
         title: "1. Hồ sơ Hợp đồng & Tài liệu",
-        subtitle: "Khách hàng, mã HĐ, PM tổng, Drive & file đính kèm",
+        subtitle: "Khách hàng, mã HĐ, lộ trình ngày, PM tổng & Drive",
         badge: isStep1Valid
           ? selectedCustomerObj.companyName
-          : "Thiếu KH / Mã HĐ",
+          : `Thiếu: ${step1MissingReasons.slice(0, 2).join(", ")}${step1MissingReasons.length > 2 ? "..." : ""}`,
         isReady: isStep1Valid,
+        isLocked: false,
         hasWarning: !isStep1Valid,
       },
       {
         step: 2,
         title: "2. Mốc Bàn Giao & Tài Chính",
         subtitle: "Phân bổ tiền, Credit Y, 4 chỉ số & thuế VAT",
-        badge:
-          roleView === "PM"
+        badge: !canAccessStep2
+          ? "Khóa — Hoàn thành Bước 1 trước"
+          : roleView === "PM"
             ? `${scopeRows.length} mốc • Target ${totalScopeTargetMd} MD`
             : `${scopeRows.length} mốc • ${totalScopeLimitMd}/${allowedCreateMaxMandays} MD`,
         isReady: isStep2Valid,
-        hasWarning: totalScopeLimitMd > allowedCreateMaxMandays,
+        isLocked: !canAccessStep2,
+        lockReason: !canAccessStep2
+          ? `Hoàn thành Bước 1 để mở khóa (thiếu: ${step1MissingReasons.join(", ")})`
+          : undefined,
+        hasWarning: canAccessStep2 && !isStep2Valid,
       },
       {
         step: 3,
         title: "3. Thanh Toán & Rà Soát Kick-off",
         subtitle: "Lộ trình đợt thu tiền (100%) & Checklist trước Start",
-        badge: `TT ${totalInstallmentPercent}% • Checklist ${draftChecklistCompletedCount}/4`,
+        badge: !canAccessStep3
+          ? "Khóa — Hoàn thành Bước 2 trước"
+          : `TT ${totalInstallmentPercent}% • Checklist ${draftChecklistCompletedCount}/4`,
         isReady: isStep3Valid,
-        hasWarning: totalInstallmentPercent !== 100,
+        isLocked: !canAccessStep3,
+        lockReason: !canAccessStep3
+          ? !canAccessStep2
+            ? "Hoàn thành Bước 2 để mở khóa"
+            : `Hoàn thành Bước 2 để mở khóa (thiếu: ${step2MissingReasons.join(", ")})`
+          : undefined,
+        hasWarning: canAccessStep3 && !isStep3Valid,
       },
     ]
 
@@ -1278,10 +1535,19 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
             )}
             <Button
               onClick={handleCreateContractSubmit}
-              disabled={createContractMutation.isPending}
+              disabled={!isStep3Valid || createContractMutation.isPending}
+              title={
+                !isStep3Valid
+                  ? "Cần hoàn thành đủ cả 3 bước (Hồ sơ HĐ → Mốc & Tài chính → Thanh toán 100%) trước khi lưu"
+                  : "Lưu Hợp Đồng & Mở Hồ Sơ"
+              }
               className="gap-1.5 bg-primary hover:bg-primary/90 text-white h-9 text-xs"
             >
-              <IconDeviceFloppy className="size-4" />
+              {!isStep3Valid ? (
+                <IconLock className="size-4" />
+              ) : (
+                <IconDeviceFloppy className="size-4" />
+              )}
               {createContractMutation.isPending
                 ? "Đang lưu..."
                 : "Lưu Hợp Đồng & Mở Hồ Sơ"}
@@ -1300,12 +1566,16 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
               <button
                 key={item.step}
                 type="button"
+                disabled={item.isLocked}
+                title={item.lockReason}
                 onClick={() => handleGoToStep(item.step)}
                 className={cn(
                   "text-left px-4 py-3.5 transition-colors flex items-start gap-3 relative",
-                  isActive
-                    ? "bg-gradient-to-r from-blue-50 via-indigo-50/50 to-slate-50"
-                    : "bg-white hover:bg-slate-50/80"
+                  item.isLocked
+                    ? "bg-slate-50/80 opacity-60 cursor-not-allowed"
+                    : isActive
+                      ? "bg-gradient-to-r from-blue-50 via-indigo-50/50 to-slate-50"
+                      : "bg-white hover:bg-slate-50/80"
                 )}
               >
                 {isActive && (
@@ -1314,16 +1584,20 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                 <div
                   className={cn(
                     "size-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 border",
-                    isActive
-                      ? "bg-primary text-white border-primary shadow-xs"
-                      : isPast && item.isReady
-                        ? "bg-emerald-600 text-white border-emerald-600"
-                        : item.hasWarning
-                          ? "bg-amber-50 text-amber-800 border-amber-300"
-                          : "bg-slate-100 text-slate-600 border-slate-200"
+                    item.isLocked
+                      ? "bg-slate-100 text-slate-400 border-slate-200"
+                      : isActive
+                        ? "bg-primary text-white border-primary shadow-xs"
+                        : isPast && item.isReady
+                          ? "bg-emerald-600 text-white border-emerald-600"
+                          : item.hasWarning
+                            ? "bg-amber-50 text-amber-800 border-amber-300"
+                            : "bg-slate-100 text-slate-600 border-slate-200"
                   )}
                 >
-                  {isPast && item.isReady ? (
+                  {item.isLocked ? (
+                    <IconLock className="size-3.5" />
+                  ) : isPast && item.isReady ? (
                     <IconCheck className="size-4" />
                   ) : (
                     item.step
@@ -1333,7 +1607,11 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                   <div
                     className={cn(
                       "text-xs font-bold truncate",
-                      isActive ? "text-primary" : "text-slate-900"
+                      item.isLocked
+                        ? "text-slate-400"
+                        : isActive
+                          ? "text-primary"
+                          : "text-slate-900"
                     )}
                   >
                     {item.title}
@@ -1344,15 +1622,18 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                   <div className="mt-1.5">
                     <span
                       className={cn(
-                        "inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-semibold border max-w-full truncate",
-                        item.hasWarning
-                          ? "bg-amber-50 text-amber-800 border-amber-200"
-                          : item.isReady
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-slate-100 text-slate-600 border-slate-200"
+                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold border max-w-full truncate",
+                        item.isLocked
+                          ? "bg-slate-100 text-slate-500 border-slate-200"
+                          : item.hasWarning
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : item.isReady
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
                       )}
                     >
-                      {item.badge}
+                      {item.isLocked && <IconLock className="size-2.5 shrink-0" />}
+                      <span className="truncate">{item.badge}</span>
                     </span>
                   </div>
                 </div>
@@ -1377,7 +1658,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                 Credit Y khả dụng
               </span>
               <strong className="text-slate-900 tabular-nums">
-                {formatMoney(creditY)}
+                {formatExactMoney(creditY)}
               </strong>
             </div>
             <div>
@@ -1385,7 +1666,9 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                 Đơn giá 1 MD
               </span>
               <strong className="text-slate-900 tabular-nums">
-                {formatMoney(effectiveRate)} / MD
+                {effectiveRate > 0
+                  ? `${formatExactMoney(effectiveRate)} / MD`
+                  : "Tự tính (Credit Y ÷ Limit)"}
               </strong>
             </div>
             <div>
@@ -1853,10 +2136,22 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                   <div className="text-base font-bold text-foreground mt-0.5">
                     {roleView === "PM" ? "Đã ẩn" : `${maxMandays} MD`}
                   </div>
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
                     {roleView === "PM"
                       ? "Bảo mật nội bộ"
-                      : formatMoney(maxMandays * effectiveRate)}
+                      : formatExactMoney(
+                          isCreateMode
+                            ? maxMandays > 0 &&
+                              allowedCreateMaxMandays > 0 &&
+                              maxMandays === allowedCreateMaxMandays
+                              ? creditY
+                              : maxMandays * effectiveRate
+                            : maxMandays > 0 &&
+                                allowedTotalMaxMandays > 0 &&
+                                maxMandays === allowedTotalMaxMandays
+                              ? detailMetrics?.totalInternalCreditVnd ?? creditY
+                              : maxMandays * effectiveRate
+                        )}
                   </span>
                 </div>
 
@@ -1908,7 +2203,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                       </div>
                       <div className="text-[11px] text-muted-foreground mt-0.5">
                         Tổng khấu trừ: <strong>{totalDeductionPercent}%</strong> • Credit Y:{" "}
-                        <strong>{formatMoney(creditY)}</strong> • Trần tối đa theo Đơn giá hiện tại:{" "}
+                        <strong>{formatExactMoney(creditY)}</strong> • Trần tối đa theo Đơn giá hiện tại:{" "}
                         <strong>{allowedCreateMaxMandays} MD</strong>
                       </div>
                     </div>
@@ -1948,18 +2243,21 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                           onClick={togglePriceVisible}
                           className="flex h-8 w-full items-center justify-between rounded-md border border-dashed border-slate-300 bg-white px-2.5 text-xs text-slate-600 hover:bg-slate-100"
                         >
-                          <span>{formatMoney(standardMandayRate)}</span>
+                          <span>{formatExactMoney(standardMandayRate)}</span>
                           <IconEye className="size-3.5 text-slate-400" />
                         </button>
                       ) : (
                         <Input
                           type="number"
-                          step={100_000}
-                          value={standardMandayRate}
+                          step="any"
+                          placeholder="Tự tính = Credit Y ÷ Limit"
+                          value={standardMandayRate > 0 ? standardMandayRate : ""}
                           onChange={(e) => {
                             const val = Math.max(0, Number(e.target.value) || 0)
                             setStandardMandayRate(val)
-                            applyFinancialRecalc(scopeRows, { standardMandayRate: val })
+                            if (val > 0) {
+                              applyFinancialRecalc(scopeRows, { standardMandayRate: val })
+                            }
                           }}
                           className="h-8 text-xs tabular-nums bg-white"
                         />
@@ -1992,7 +2290,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                         </span>
                       </div>
                       <div className="text-[10px] text-muted-foreground tabular-nums">
-                        = {formatMoney(riskReserveAmount)}
+                        = {formatExactMoney(riskReserveAmount)}
                       </div>
                     </div>
 
@@ -2022,7 +2320,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                         </span>
                       </div>
                       <div className="text-[10px] text-muted-foreground tabular-nums">
-                        = {formatMoney(effectiveFixedCost)}
+                        = {formatExactMoney(effectiveFixedCost)}
                       </div>
                     </div>
 
@@ -2052,7 +2350,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                         </span>
                       </div>
                       <div className="text-[10px] text-muted-foreground tabular-nums">
-                        = {formatMoney(effectiveSalesComm)}
+                        = {formatExactMoney(effectiveSalesComm)}
                       </div>
                     </div>
                   </div>
@@ -2208,65 +2506,81 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
             <CardContent className="p-0">
               <div className="overflow-x-auto">
                 <Table>
-                  <TableHeader className="bg-slate-50/80">
-                    <TableRow>
-                      <TableHead className="w-[156px] pl-4 text-xs">Mã Mốc &amp; Hạn</TableHead>
-                      <TableHead className="min-w-[280px] text-xs">Mốc bàn giao &amp; Người phụ trách (PIC)</TableHead>
+                  <TableHeader className="bg-slate-50/90 border-b border-slate-200">
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-[86px] pl-4 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                        Mã Mốc
+                      </TableHead>
+                      <TableHead className="min-w-[230px] text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                        Mốc bàn giao &amp; Người phụ trách (PIC)
+                      </TableHead>
+                      <TableHead className="w-[296px] text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                        Thời hạn (Từ ngày → Đến ngày)
+                      </TableHead>
                       {showMoneyAllocationCol && (
-                        <TableHead className="w-[170px] text-xs">
+                        <TableHead className="w-[162px] text-right text-[11px] font-semibold uppercase tracking-wide text-slate-600">
                           Phân bổ tiền
                         </TableHead>
                       )}
                       {roleView !== "PM" && (
-                        <TableHead className="w-[100px] text-center text-xs">
+                        <TableHead className="w-[86px] text-center text-[11px] font-semibold uppercase tracking-wide text-slate-600">
                           Limit
                         </TableHead>
                       )}
-                      <TableHead className="w-[100px] text-center text-xs text-primary">
+                      <TableHead className="w-[86px] text-center text-[11px] font-semibold uppercase tracking-wide text-primary">
                         Target
                       </TableHead>
-                      <TableHead className="w-[116px] text-center text-xs">
-                        Estimate (MD)
+                      <TableHead className="w-[96px] text-center text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                        Estimate
                       </TableHead>
-                      {(isCreateMode || isEditingScope) && <TableHead className="w-[44px]" />}
+                      {(isCreateMode || isEditingScope) && (
+                        <TableHead className="w-[44px] pr-3" />
+                      )}
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
-                    {displayedScopeRows.map((row, idx) => (
-                      <TableRow key={row.id}>
-                        <TableCell className="pl-4 align-top py-3">
-                          <div className="font-mono text-xs font-semibold text-foreground">
+                  <TableBody className="divide-y divide-slate-200/80">
+                    {displayedScopeRows.map((row, idx) => {
+                      const hasDateRange = Boolean(row.startDate && row.dueDate)
+                      const isInvalidDateRange = Boolean(
+                        row.startDate && row.dueDate && row.dueDate < row.startDate
+                      )
+                      const durationDays =
+                        hasDateRange && !isInvalidDateRange
+                          ? Math.max(
+                              1,
+                              Math.round(
+                                (new Date(`${row.dueDate}T00:00:00`).getTime() -
+                                  new Date(`${row.startDate}T00:00:00`).getTime()) /
+                                  (1000 * 60 * 60 * 24)
+                              ) + 1
+                            )
+                          : null
+
+                      return (
+                      <TableRow
+                        key={row.id}
+                        className="hover:bg-slate-50/70 transition-colors"
+                      >
+                        {/* Cột 1: Mã Mốc */}
+                        <TableCell className="pl-4 align-top py-3.5">
+                          <span className="inline-flex h-8 items-center justify-center rounded-md border border-slate-200 bg-slate-100/90 px-2.5 font-mono text-xs font-bold text-[#0f234a] whitespace-nowrap">
                             {row.code}
-                          </div>
-                          {isCreateMode || isEditingScope ? (
-                            <Input
-                              type="date"
-                              value={row.dueDate}
-                              onChange={(e) => {
-                                const next = [...scopeRows]
-                                next[idx] = { ...row, dueDate: e.target.value }
-                                setScopeRows(next)
-                              }}
-                              className="h-7 text-[11px] w-[134px] mt-1.5"
-                            />
-                          ) : (
-                            <div className="font-mono text-[11px] text-muted-foreground mt-1">
-                              {formatDateVi(row.dueDate)}
-                            </div>
-                          )}
+                          </span>
                         </TableCell>
 
-                        <TableCell className="text-xs whitespace-normal align-top py-3">
+                        {/* Cột 2: Tên Mốc & Người phụ trách (PIC) */}
+                        <TableCell className="text-xs whitespace-normal align-top py-3.5">
                           {isCreateMode || isEditingScope ? (
                             <div className="space-y-1.5">
                               <Input
                                 value={row.title}
+                                placeholder={`Nhập tên ${row.code} (VD: Phân tích, Core, UAT...)`}
                                 onChange={(e) => {
                                   const next = [...scopeRows]
                                   next[idx] = { ...row, title: e.target.value }
                                   setScopeRows(next)
                                 }}
-                                className="h-8 text-xs"
+                                className="h-8 text-xs font-medium bg-white"
                               />
                               <Select
                                 value={row.ownerPic}
@@ -2276,8 +2590,8 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                                   setScopeRows(next)
                                 }}
                               >
-                                <SelectTrigger className="h-7 text-[11px] w-full">
-                                  <SelectValue />
+                                <SelectTrigger className="h-7 text-[11px] w-full bg-slate-50/80 text-slate-700 border-slate-200/90">
+                                  <SelectValue placeholder="Chọn người phụ trách (PIC)" />
                                 </SelectTrigger>
                                 <SelectContent>
                                   {realUserSelectOptions.map((opt) => (
@@ -2312,8 +2626,86 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                           )}
                         </TableCell>
 
+                        {/* Cột 3: Thời hạn (Từ ngày → Đến ngày) */}
+                        <TableCell className="align-top py-3.5">
+                          {isCreateMode || isEditingScope ? (
+                            <div className="space-y-1.5">
+                              <div className="flex items-center gap-1.5">
+                                <Input
+                                  type="date"
+                                  aria-label={`Từ ngày ${row.code}`}
+                                  title="Ngày bắt đầu Mốc"
+                                  value={row.startDate}
+                                  onChange={(e) => {
+                                    const next = [...scopeRows]
+                                    next[idx] = { ...row, startDate: e.target.value }
+                                    setScopeRows(next)
+                                  }}
+                                  className="h-8 text-xs w-[132px] px-2 bg-white tabular-nums"
+                                />
+                                <span className="text-slate-400 text-xs font-medium shrink-0">
+                                  →
+                                </span>
+                                <Input
+                                  type="date"
+                                  aria-label={`Đến ngày ${row.code}`}
+                                  title="Hạn bàn giao Mốc"
+                                  value={row.dueDate}
+                                  onChange={(e) => {
+                                    const next = [...scopeRows]
+                                    next[idx] = { ...row, dueDate: e.target.value }
+                                    setScopeRows(next)
+                                  }}
+                                  className={cn(
+                                    "h-8 text-xs w-[132px] px-2 bg-white tabular-nums",
+                                    isInvalidDateRange
+                                      ? "border-red-500 text-red-700 bg-red-50/30"
+                                      : ""
+                                  )}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] h-7 px-0.5">
+                                {isInvalidDateRange ? (
+                                  <span className="text-red-600 font-medium">
+                                    ⚠ Đến ngày phải ≥ Từ ngày
+                                  </span>
+                                ) : durationDays !== null ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200/70 px-2 py-0.5 text-[10px] font-semibold tabular-nums">
+                                    Thời lượng: {durationDays} ngày
+                                  </span>
+                                ) : (
+                                  <span className="text-muted-foreground text-[10px]">
+                                    Chọn ngày bắt đầu → hạn bàn giao
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-1">
+                              <div className="font-mono text-xs text-slate-700 whitespace-nowrap">
+                                {row.startDate && row.dueDate ? (
+                                  <>
+                                    {formatDateVi(row.startDate)}{" "}
+                                    <span className="text-slate-400">→</span>{" "}
+                                    <span className="font-semibold text-slate-900">
+                                      {formatDateVi(row.dueDate)}
+                                    </span>
+                                  </>
+                                ) : (
+                                  formatDateVi(row.dueDate || row.startDate)
+                                )}
+                              </div>
+                              {durationDays !== null && (
+                                <span className="inline-flex items-center rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 tabular-nums">
+                                  {durationDays} ngày
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </TableCell>
+
                         {showMoneyAllocationCol && (
-                          <TableCell className="text-xs font-medium align-top py-3">
+                          <TableCell className="text-xs font-medium align-top py-3.5">
                             {isCreateMode || isEditingScope ? (
                               hidePrice ? (
                                 <button
@@ -2328,7 +2720,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                                   <IconEye className="size-3.5 text-slate-400 shrink-0" />
                                 </button>
                               ) : (
-                                <div className="space-y-1">
+                                <div className="space-y-1.5">
                                   <Input
                                     type="number"
                                     step={10_000_000}
@@ -2340,43 +2732,51 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                                       setScopeRows(next)
                                       syncRateFromCreditAndRows(next)
                                     }}
-                                    className="h-8 text-xs tabular-nums min-w-[144px]"
+                                    className="h-8 text-xs font-semibold text-right tabular-nums min-w-[144px] bg-white"
                                   />
-                                  <div className="text-[10px] text-muted-foreground tabular-nums">
+                                  <div className="flex items-center justify-end h-7 text-[11px] font-medium text-slate-500 tabular-nums">
                                     {formatMoney(row.amountBeforeVat)}
                                   </div>
                                 </div>
                               )
                             ) : (
-                              formatMoney(row.amountBeforeVat)
+                              <div className="text-right tabular-nums">
+                                {formatMoney(row.amountBeforeVat)}
+                              </div>
                             )}
                           </TableCell>
                         )}
 
                         {/* 1. Limit MD */}
                         {roleView !== "PM" && (
-                          <TableCell className="text-center text-xs font-bold align-top py-3">
+                          <TableCell className="text-center text-xs font-bold align-top py-3.5">
                             {isCreateMode || isEditingScope ? (
-                              <Input
-                                type="number"
-                                min={0}
-                                value={row.limitMandays}
-                                onChange={(e) => {
-                                  const nextMd = Math.max(0, Number(e.target.value) || 0)
-                                  const next = [...scopeRows]
-                                  next[idx] = {
-                                    ...row,
-                                    limitMandays: nextMd,
-                                    targetMandays: Math.min(
-                                      row.targetMandays,
-                                      nextMd
-                                    ),
-                                  }
-                                  setScopeRows(next)
-                                  syncRateFromCreditAndRows(next)
-                                }}
-                                className="h-8 text-xs text-center tabular-nums min-w-[78px]"
-                              />
+                              <div className="space-y-1.5">
+                                <Input
+                                  type="number"
+                                  step="any"
+                                  min={0}
+                                  value={row.limitMandays}
+                                  onChange={(e) => {
+                                    const nextMd = Math.max(0, Number(e.target.value) || 0)
+                                    const next = [...scopeRows]
+                                    next[idx] = {
+                                      ...row,
+                                      limitMandays: nextMd,
+                                      targetMandays: computeCompressedTarget(
+                                        nextMd,
+                                        bufferCompressionPercent
+                                      ),
+                                    }
+                                    setScopeRows(next)
+                                    syncRateFromCreditAndRows(next)
+                                  }}
+                                  className="h-8 text-xs text-center font-bold tabular-nums min-w-[72px] bg-white"
+                                />
+                                <div className="flex items-center justify-center h-7 text-[10px] font-normal text-muted-foreground">
+                                  MD trần
+                                </div>
+                              </div>
                             ) : (
                               `${row.limitMandays} MD`
                             )}
@@ -2384,51 +2784,65 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                         )}
 
                         {/* 2. Target MD */}
-                        <TableCell className="text-center text-xs font-bold text-primary align-top py-3">
+                        <TableCell className="text-center text-xs font-bold text-primary align-top py-3.5">
                           {isCreateMode || isEditingScope ? (
-                            <Input
-                              type="number"
-                              min={0}
-                              max={row.limitMandays}
-                              value={row.targetMandays}
-                              onChange={(e) => {
-                                const rawMd = Math.max(0, Number(e.target.value) || 0)
-                                const clampedMd = Math.min(rawMd, row.limitMandays)
-                                if (rawMd > row.limitMandays) {
-                                  toast.warning(
-                                    `Mức giao PM (Target) không được vượt quá Limit (${row.limitMandays} MD) của ${row.code}!`
-                                  )
-                                }
-                                const next = [...scopeRows]
-                                next[idx] = { ...row, targetMandays: clampedMd }
-                                setScopeRows(next)
-                              }}
-                              className="h-8 text-xs text-center tabular-nums min-w-[78px]"
-                            />
+                            <div className="space-y-1.5">
+                              <Input
+                                type="number"
+                                step="any"
+                                min={0}
+                                max={row.limitMandays}
+                                value={row.targetMandays}
+                                onChange={(e) => {
+                                  const rawMd = Math.max(0, Number(e.target.value) || 0)
+                                  const clampedMd = Math.min(rawMd, row.limitMandays)
+                                  if (rawMd > row.limitMandays) {
+                                    toast.warning(
+                                      `Mức giao PM (Target) không được vượt quá Limit (${row.limitMandays} MD) của ${row.code}!`
+                                    )
+                                  }
+                                  const next = [...scopeRows]
+                                  next[idx] = { ...row, targetMandays: clampedMd }
+                                  setScopeRows(next)
+                                }}
+                                className="h-8 text-xs text-center font-bold tabular-nums min-w-[72px] bg-blue-50/40 border-blue-200/80 text-primary"
+                              />
+                              <div className="flex items-center justify-center h-7 text-[10px] font-medium text-blue-600/80 tabular-nums">
+                                {row.limitMandays > 0
+                                  ? `${exact2((row.targetMandays / row.limitMandays) * 100)}% Limit`
+                                  : "AM giao"}
+                              </div>
+                            </div>
                           ) : (
                             `${row.targetMandays} MD`
                           )}
                         </TableCell>
 
                         {/* 3. Estimate MD (Gộp chung lập trình & bàn giao) */}
-                        <TableCell className="text-center text-xs align-top py-3">
+                        <TableCell className="text-center text-xs align-top py-3.5">
                           {isCreateMode || isEditingScope ? (
-                            <Input
-                              type="number"
-                              min={0}
-                              value={row.estimatedMandays}
-                              onChange={(e) => {
-                                const md = Math.max(0, Number(e.target.value) || 0)
-                                const next = [...scopeRows]
-                                next[idx] = {
-                                  ...row,
-                                  estimatedMandays: md,
-                                  handoverEstimatedMandays: 0,
-                                }
-                                setScopeRows(next)
-                              }}
-                              className="h-8 text-xs text-center tabular-nums min-w-[78px]"
-                            />
+                            <div className="space-y-1.5">
+                              <Input
+                                type="number"
+                                step="any"
+                                min={0}
+                                value={row.estimatedMandays}
+                                onChange={(e) => {
+                                  const md = Math.max(0, Number(e.target.value) || 0)
+                                  const next = [...scopeRows]
+                                  next[idx] = {
+                                    ...row,
+                                    estimatedMandays: md,
+                                    handoverEstimatedMandays: 0,
+                                  }
+                                  setScopeRows(next)
+                                }}
+                                className="h-8 text-xs text-center tabular-nums min-w-[72px] bg-white"
+                              />
+                              <div className="flex items-center justify-center h-7 text-[10px] text-muted-foreground">
+                                PM ước tính
+                              </div>
+                            </div>
                           ) : (
                             <div className="font-semibold">
                               {row.estimatedMandays} MD
@@ -2437,11 +2851,14 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                         </TableCell>
 
                         {(isCreateMode || isEditingScope) && (
-                          <TableCell className="pr-3 align-top py-3">
+                          <TableCell className="pr-3 align-top py-3.5">
                             <Button
+                              type="button"
                               variant="ghost"
                               size="icon-sm"
-                              className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                              title={`Xóa ${row.code}`}
+                              disabled={scopeRows.length <= 1}
+                              className="h-8 w-8 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
                               onClick={() => {
                                 if (scopeRows.length > 1) {
                                   applyFinancialRecalc(
@@ -2450,17 +2867,23 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                                 }
                               }}
                             >
-                              <IconTrash className="size-3.5" />
+                              <IconTrash className="size-4" />
                             </Button>
                           </TableCell>
                         )}
                       </TableRow>
-                    ))}
+                      )
+                    })}
                   </TableBody>
                 </Table>
               </div>
 
-              <div className="px-4 py-3 border-t bg-slate-50/70 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div
+                className={cn(
+                  "px-4 py-3 border-t bg-slate-50/70 grid grid-cols-2 gap-3 text-xs",
+                  roleView !== "PM" ? "sm:grid-cols-5" : "sm:grid-cols-4"
+                )}
+              >
                 <div>
                   <span className="text-muted-foreground block">
                     Tổng Limit / Trần Credit Y:
@@ -2478,7 +2901,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                   </strong>
                   {roleView !== "PM" && isCreateMode && (
                     <span className="block text-[10px] text-muted-foreground mt-0.5">
-                      Còn khả dụng: {Math.max(0, allowedTotalMaxMandays - totalScopeLimitMd)} MD
+                      Còn khả dụng: {Math.max(0, exact2(allowedTotalMaxMandays - totalScopeLimitMd))} MD
                     </span>
                   )}
                 </div>
@@ -2498,11 +2921,28 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                     {totalScopeEstimatedMd} MD (Đã gộp bàn giao)
                   </strong>
                 </div>
+                {roleView !== "PM" && (
+                  <div>
+                    <span className="text-muted-foreground block">
+                      Ngân sách Tín dụng thực cấp cho dự án:
+                    </span>
+                    <strong className="text-emerald-700 text-sm tabular-nums">
+                      {formatExactMoney(
+                        isCreateMode
+                          ? creditY
+                          : detailMetrics?.baseInternalCreditVnd ?? creditY
+                      )}
+                    </strong>
+                    <span className="block text-[10px] text-muted-foreground mt-0.5 tabular-nums">
+                      Credit Y • Sau khấu trừ {totalDeductionPercent}%
+                    </span>
+                  </div>
+                )}
                 <div>
                   <span className="text-muted-foreground block">
                     Tổng giá trị HĐ cả thuế:
                   </span>
-                  <strong className="text-primary text-sm">
+                  <strong className="text-primary text-sm tabular-nums">
                     {formatMoney(displayedTaxBreakdown.grandTotalWithTax)}
                   </strong>
                 </div>
@@ -2524,7 +2964,7 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                 <div>
                   <div className="flex items-center gap-2">
                     <CardTitle className="text-sm font-semibold text-white">
-                      3A. Các Đợt Thanh Toán Dòng Tiền (Payment Tranches • Liên kết Mốc)
+                      3A. Lộ Trình Đợt Thanh Toán (Đợt 1 Tạm Ứng • Các Đợt Sau Khóa Theo Mốc Bước 2)
                     </CardTitle>
                     <Badge
                       variant="outline"
@@ -2538,191 +2978,326 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                     </Badge>
                   </div>
                   <p className="text-[11px] text-blue-100/90 mt-0.5">
-                    Chia theo % dòng tiền hợp đồng (VD: 30% - 30% - 20% - 20%). Đợt 1 bắt buộc là Tạm ứng (&gt; 0%) để mở khóa dự án
+                    Đợt 1 luôn là khoản Tạm ứng trước khi bắt đầu dự án. Các đợt Mốc phía sau khóa cứng theo Bước 2 (chỉnh % Đợt 1 sẽ tự chia lại phần còn lại).
                   </p>
                 </div>
 
                 {roleView !== "PM" && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {!isCreateMode && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={isEditingSchedule ? "default" : "outline"}
-                        className="h-7 text-xs gap-1 bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
-                        onClick={() => setIsEditingSchedule((prev) => !prev)}
-                      >
-                        <IconEdit className="size-3.5" />
-                        {isEditingSchedule ? "Xong" : "Sửa"}
-                      </Button>
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {isCreateMode ? (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs gap-1 bg-white/95 text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
+                          onClick={() => handleGoToStep(2)}
+                        >
+                          <IconArrowLeft className="size-3.5" />
+                          Sửa Mốc ở Bước 2
+                        </Button>
+                        {scopeRows.length > 0 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs gap-1 bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
+                            onClick={handleSyncInstallmentsFromMilestones}
+                            title="Chia lại tỷ lệ % các Đợt Mốc theo đúng tỷ trọng tiền từ Bước 2"
+                          >
+                            <IconRefresh className="size-3.5" />
+                            Chia lại % theo Bước 2
+                          </Button>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isEditingSchedule ? "default" : "outline"}
+                          className="h-7 text-xs gap-1 bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
+                          onClick={() => setIsEditingSchedule((prev) => !prev)}
+                        >
+                          <IconEdit className="size-3.5" />
+                          {isEditingSchedule ? "Xong" : "Sửa"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs gap-1 bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
+                          onClick={handleAddInstallmentRow}
+                        >
+                          <IconPlus className="size-3.5" />
+                          Thêm đợt thanh toán
+                        </Button>
+                      </>
                     )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs gap-1 bg-white text-[#0f234a] border-white/80 hover:bg-blue-50 font-semibold"
-                      onClick={handleAddInstallmentRow}
-                    >
-                      <IconPlus className="size-3.5" />
-                      Thêm đợt thanh toán
-                    </Button>
                   </div>
                 )}
               </div>
             </CardHeader>
 
-            <CardContent className="p-4 space-y-3">
+            <CardContent className={isCreateMode ? "p-0" : "p-4 space-y-3"}>
               {isCreateMode ? (
-                <div className="space-y-3">
-                  {installments.map((inst, idx) => {
-                    const trancheAmount = Math.round(
-                      (baseContractValue * inst.percentage) / 100
-                    )
-                    return (
-                      <div
-                        key={inst.id}
-                        className="rounded-lg border border-slate-200 p-3.5 text-xs bg-background grid grid-cols-1 lg:grid-cols-12 gap-3 items-start"
-                      >
-                        {/* Tên đợt + Liên kết Mốc */}
-                        <div className="lg:col-span-6 space-y-2">
-                          <div className="flex items-center gap-2">
-                            <span className="rounded bg-slate-100 border border-slate-200 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 shrink-0">
-                              Đợt {idx + 1}
-                            </span>
-                            <Input
-                              value={inst.name}
-                              onChange={(e) => {
-                                const next = [...installments]
-                                next[idx] = { ...inst, name: e.target.value }
-                                setInstallments(next)
-                              }}
-                              className="h-8 text-xs font-medium flex-1"
-                            />
-                          </div>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader className="bg-slate-50/90 border-b border-slate-200">
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead className="w-[110px] pl-4 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                          Đợt TT
+                        </TableHead>
+                        <TableHead className="min-w-[320px] text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                          Nội dung &amp; Mốc bàn giao (Khóa cứng theo Bước 2)
+                        </TableHead>
+                        <TableHead className="w-[136px] text-right text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                          Tỷ lệ (%)
+                        </TableHead>
+                        <TableHead className="w-[176px] text-right text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                          Giá trị Đợt (VNĐ)
+                        </TableHead>
+                        <TableHead className="w-[184px] pr-4 text-right text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                          Hạn thanh toán
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody className="divide-y divide-slate-200/80">
+                      {installments.map((inst, idx) => {
+                        const isAdvanceRow = idx === 0
+                        const trancheAmount = exact2(
+                          (baseContractValue * inst.percentage) / 100
+                        )
+                        const linkedScope = !isAdvanceRow
+                          ? scopeRows.find(
+                              (r) =>
+                                r.id === inst.linkedMilestoneId ||
+                                inst.linkedMilestoneIds.includes(r.id)
+                            )
+                          : undefined
 
-                          <div>
-                            <span className="text-[11px] text-muted-foreground block mb-1">
-                              Liên kết Mốc bàn giao (chọn 1 hoặc nhiều Mốc kích hoạt Đợt này):
-                            </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {scopeRows.map((s) => {
-                                const selectedIds =
-                                  inst.linkedMilestoneIds.length > 0
-                                    ? inst.linkedMilestoneIds
-                                    : inst.linkedMilestoneId
-                                      ? [inst.linkedMilestoneId]
-                                      : []
-                                const isChecked = selectedIds.includes(s.id)
-                                return (
-                                  <button
-                                    key={s.id}
-                                    type="button"
-                                    onClick={() => {
-                                      const nextIds = isChecked
-                                        ? selectedIds.filter((id) => id !== s.id)
-                                        : [...selectedIds, s.id]
-                                      const linkedNames = scopeRows
-                                        .filter((r) => nextIds.includes(r.id))
-                                        .map((r) => r.code)
-                                        .join(" + ")
+                        return (
+                          <TableRow
+                            key={inst.id}
+                            className={cn(
+                              "transition-colors",
+                              isAdvanceRow
+                                ? "bg-blue-50/40 hover:bg-blue-50/60"
+                                : "hover:bg-slate-50/70"
+                            )}
+                          >
+                            {/* Cột 1: Đợt */}
+                            <TableCell className="pl-4 align-middle py-3.5">
+                              <div className="flex flex-col items-start gap-1">
+                                <span
+                                  className={cn(
+                                    "inline-flex h-7 items-center justify-center rounded-md border px-2.5 font-mono text-xs font-bold whitespace-nowrap",
+                                    isAdvanceRow
+                                      ? "bg-blue-600 border-blue-700 text-white"
+                                      : "bg-slate-100 border-slate-200 text-[#0f234a]"
+                                  )}
+                                >
+                                  Đợt {idx + 1}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "text-[10px] font-medium",
+                                    isAdvanceRow ? "text-blue-700" : "text-slate-500"
+                                  )}
+                                >
+                                  {isAdvanceRow ? "Tạm ứng" : "Theo Mốc"}
+                                </span>
+                              </div>
+                            </TableCell>
+
+                            {/* Cột 2: Nội dung & Mốc liên kết (Khóa cứng) */}
+                            <TableCell className="align-middle py-3.5 whitespace-normal">
+                              {isAdvanceRow ? (
+                                <div className="space-y-1">
+                                  <Input
+                                    value={inst.name}
+                                    onChange={(e) => {
                                       const next = [...installments]
-                                      next[idx] = {
-                                        ...inst,
-                                        linkedMilestoneIds: nextIds,
-                                        linkedMilestoneId: nextIds[0] || "",
-                                        triggerMilestoneName: linkedNames
-                                          ? `Hoàn thành ${linkedNames}`
-                                          : inst.triggerMilestoneName,
-                                      }
+                                      next[idx] = { ...inst, name: e.target.value }
                                       setInstallments(next)
                                     }}
-                                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${isChecked
-                                      ? "border-primary bg-primary/10 text-primary"
-                                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
-                                      }`}
-                                  >
-                                    {isChecked && <IconCheck className="size-3" />}
-                                    <span>{s.code}</span>
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        </div>
+                                    className="h-8 text-xs font-semibold bg-white border-blue-200/90"
+                                  />
+                                  <p className="text-[11px] text-blue-800/85">
+                                    Khoản thanh toán trước khi bắt đầu dự án (mở khóa Kick-off) • Không gắn Mốc bàn giao
+                                  </p>
+                                </div>
+                              ) : (
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span
+                                      title="Mốc bàn giao khóa cứng theo Bước 2 — quay lại Bước 2 nếu muốn thay đổi"
+                                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-[#0f234a]"
+                                    >
+                                      <IconLock className="size-3 text-slate-400" />
+                                      {linkedScope?.code || `MỐC-0${idx}`}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-900">
+                                      {linkedScope?.title?.trim() || inst.name}
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
+                                    {roleView !== "PM" && linkedScope && (
+                                      <span>
+                                        Giá trị Mốc (B2):{" "}
+                                        <strong className="text-slate-700">
+                                          {formatMoney(linkedScope.amountBeforeVat)}
+                                        </strong>
+                                      </span>
+                                    )}
+                                    {linkedScope?.ownerPic && (
+                                      <span>
+                                        • PIC:{" "}
+                                        <span className="text-slate-700">
+                                          {linkedScope.ownerPic}
+                                        </span>
+                                      </span>
+                                    )}
+                                    {linkedScope?.startDate && linkedScope?.dueDate && (
+                                      <span>
+                                        • Lộ trình:{" "}
+                                        <span className="text-slate-700">
+                                          {formatDateVi(linkedScope.startDate)} →{" "}
+                                          {formatDateVi(linkedScope.dueDate)}
+                                        </span>
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </TableCell>
 
-                        {/* Tỷ lệ % */}
-                        <div className="lg:col-span-2 space-y-1">
-                          <span className="text-[11px] text-muted-foreground block">
-                            Tỷ lệ (%)
-                          </span>
-                          <div className="relative">
-                            <Input
-                              type="number"
-                              min={0}
-                              max={100}
-                              value={inst.percentage}
-                              onChange={(e) => {
-                                const next = [...installments]
-                                next[idx] = {
-                                  ...inst,
-                                  percentage: Number(e.target.value) || 0,
-                                }
-                                setInstallments(next)
-                              }}
-                              className="h-8 text-xs pr-6 text-right font-semibold tabular-nums"
-                            />
-                            <span className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground">
-                              %
-                            </span>
-                          </div>
-                        </div>
+                            {/* Cột 3: Tỷ lệ (%) */}
+                            <TableCell className="align-middle py-3.5 text-right">
+                              <div className="inline-flex items-center justify-end relative w-[96px]">
+                                <Input
+                                  type="number"
+                                  step="any"
+                                  min={0}
+                                  max={100}
+                                  value={inst.percentage}
+                                  onChange={(e) => {
+                                    const nextPct = Math.min(
+                                      100,
+                                      Math.max(0, Number(e.target.value) || 0)
+                                    )
+                                    const next = [...installments]
+                                    next[idx] = {
+                                      ...inst,
+                                      percentage: nextPct,
+                                    }
+                                    if (isAdvanceRow && next.length > 1) {
+                                      const nextRemaining = Math.max(0, 100 - nextPct)
+                                      const nextScopeWeights = computeScopeWeightsPercent(
+                                        scopeRows,
+                                        nextRemaining
+                                      )
+                                      for (let sIdx = 0; sIdx < scopeRows.length; sIdx += 1) {
+                                        if (next[sIdx + 1]) {
+                                          next[sIdx + 1] = {
+                                            ...next[sIdx + 1],
+                                            percentage: nextScopeWeights[sIdx] ?? 0,
+                                          }
+                                        }
+                                      }
+                                    }
+                                    setInstallments(next)
+                                  }}
+                                  className={cn(
+                                    "h-8 text-xs pr-6 text-right font-bold tabular-nums bg-white",
+                                    isAdvanceRow ? "border-blue-300 text-blue-900" : ""
+                                  )}
+                                />
+                                <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400">
+                                  %
+                                </span>
+                              </div>
+                            </TableCell>
 
-                        {/* Số tiền tự tính */}
-                        <div className="lg:col-span-2 space-y-1">
-                          <span className="text-[11px] text-muted-foreground block">
-                            Giá trị Đợt (VNĐ)
-                          </span>
-                          <div className="h-8 px-2.5 rounded-md border bg-slate-50 flex items-center font-semibold text-foreground tabular-nums">
-                            {formatMoney(trancheAmount)}
-                          </div>
-                        </div>
-
-                        {/* Hạn thanh toán + Xóa */}
-                        <div className="lg:col-span-2 space-y-1">
-                          <span className="text-[11px] text-muted-foreground block">
-                            Hạn dự kiến
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <Input
-                              type="date"
-                              value={inst.dueDate}
-                              onChange={(e) => {
-                                const next = [...installments]
-                                next[idx] = { ...inst, dueDate: e.target.value }
-                                setInstallments(next)
-                              }}
-                              className="h-8 text-xs flex-1"
-                            />
-                            {installments.length > 1 && (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-sm"
-                                className="h-8 w-8 text-muted-foreground hover:text-destructive shrink-0"
-                                onClick={() =>
-                                  setInstallments(
-                                    installments.filter((r) => r.id !== inst.id)
-                                  )
-                                }
+                            {/* Cột 4: Giá trị Đợt (VNĐ) */}
+                            <TableCell className="align-middle py-3.5 text-right tabular-nums">
+                              <span
+                                className={cn(
+                                  "text-xs font-bold",
+                                  isAdvanceRow ? "text-blue-900" : "text-slate-900"
+                                )}
                               >
-                                <IconTrash className="size-3.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </div>
+                                {roleView === "PM" ? "Đã ẩn" : formatMoney(trancheAmount)}
+                              </span>
+                            </TableCell>
+
+                            {/* Cột 5: Hạn thanh toán (Đợt 1 chỉnh được, Đợt Mốc khóa cứng theo Bước 2) */}
+                            <TableCell className="pr-4 align-middle py-3.5 text-right">
+                              {isAdvanceRow ? (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  <Input
+                                    type="date"
+                                    value={inst.dueDate}
+                                    onChange={(e) => {
+                                      const next = [...installments]
+                                      next[idx] = { ...inst, dueDate: e.target.value }
+                                      setInstallments(next)
+                                    }}
+                                    className="h-8 text-xs w-[148px] bg-white border-blue-200/90 tabular-nums"
+                                  />
+                                  <span className="text-[10px] text-blue-700/80">
+                                    Trước khi Start dự án
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 h-8 text-xs font-mono font-medium text-slate-700 tabular-nums">
+                                  <IconLock className="size-3 text-slate-400 shrink-0" />
+                                  <span>
+                                    {linkedScope?.dueDate || inst.dueDate
+                                      ? formatDateVi(linkedScope?.dueDate || inst.dueDate)
+                                      : "Chưa đặt ở B2"}
+                                  </span>
+                                </div>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        )
+                      })}
+                    </TableBody>
+                  </Table>
+
+                  {/* Thanh tổng kết thẳng cột cuối bảng 3A */}
+                  <div className="px-4 py-3 border-t bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="text-slate-600">
+                      Tổng cộng:{" "}
+                      <strong className="text-slate-900">
+                        {installments.length} đợt thanh toán
+                      </strong>{" "}
+                      (1 Đợt tạm ứng + {Math.max(0, installments.length - 1)} Đợt khóa theo Mốc Bước 2)
+                    </div>
+                    <div className="flex flex-wrap items-center gap-5 tabular-nums">
+                      <div>
+                        <span className="text-slate-500 mr-1.5">Tổng tỷ lệ:</span>
+                        <strong
+                          className={
+                            totalInstallmentPercent === 100
+                              ? "text-emerald-700"
+                              : "text-amber-600"
+                          }
+                        >
+                          {totalInstallmentPercent}% / 100%
+                        </strong>
                       </div>
-                    )
-                  })}
+                      {roleView !== "PM" && (
+                        <div>
+                          <span className="text-slate-500 mr-1.5">Tổng giá trị HĐ:</span>
+                          <strong className="text-primary text-sm">
+                            {formatMoney(baseContractValue)}
+                          </strong>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -2836,55 +3411,76 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
 
             <CardContent className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
               {/* Điều kiện 1: Check Google Drive */}
-              <div className="rounded-lg border bg-white p-3.5 space-y-2">
-                <div className="font-semibold text-foreground flex items-center gap-1.5">
-                  <IconBrandGoogleDrive className="size-4 text-emerald-600" />
-                  <span>1. Check Google Drive (3 Thư mục)</span>
+              <div className="rounded-lg border bg-white p-3.5 space-y-2 flex flex-col justify-between">
+                <div className="space-y-2">
+                  <div className="font-semibold text-foreground flex items-center gap-1.5">
+                    <IconBrandGoogleDrive className="size-4 text-emerald-600" />
+                    <span>1. Check Google Drive (3 Thư mục)</span>
+                  </div>
+                  <div className="space-y-1.5 text-[11px]">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <Checkbox
+                        checked={effectiveChecklist.driveRootCreated}
+                        onCheckedChange={(v) =>
+                          handleToggleChecklistField({ driveRootCreated: Boolean(v) })
+                        }
+                      />
+                      <span>[Folder 1] Đã tạo Thư mục gốc Hợp đồng</span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <Checkbox
+                        checked={effectiveChecklist.driveTeamDocCreated}
+                        onCheckedChange={(v) =>
+                          handleToggleChecklistField({
+                            driveTeamDocCreated: Boolean(v),
+                          })
+                        }
+                      />
+                      <span>[Folder 2] Thư mục nội bộ (Team Document)</span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <Checkbox
+                        checked={effectiveChecklist.driveSharedDocCreated}
+                        onCheckedChange={(v) =>
+                          handleToggleChecklistField({
+                            driveSharedDocCreated: Boolean(v),
+                          })
+                        }
+                      />
+                      <span>[Folder 3] Thư mục chia sẻ khách (Shared Document)</span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer pt-1 border-t font-medium text-primary">
+                      <Checkbox
+                        checked={effectiveChecklist.drivePermissionsGranted}
+                        onCheckedChange={(v) =>
+                          handleToggleChecklistField({
+                            drivePermissionsGranted: Boolean(v),
+                          })
+                        }
+                      />
+                      <span>Đã phân quyền chuẩn cho AM, PM, Dev & Khách</span>
+                    </label>
+                  </div>
                 </div>
-                <div className="space-y-1.5 text-[11px]">
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={effectiveChecklist.driveRootCreated}
-                      onCheckedChange={(v) =>
-                        handleToggleChecklistField({ driveRootCreated: Boolean(v) })
-                      }
-                    />
-                    <span>[Folder 1] Đã tạo Thư mục gốc Hợp đồng</span>
-                  </label>
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={effectiveChecklist.driveTeamDocCreated}
-                      onCheckedChange={(v) =>
-                        handleToggleChecklistField({
-                          driveTeamDocCreated: Boolean(v),
-                        })
-                      }
-                    />
-                    <span>[Folder 2] Thư mục nội bộ (Team Document)</span>
-                  </label>
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <Checkbox
-                      checked={effectiveChecklist.driveSharedDocCreated}
-                      onCheckedChange={(v) =>
-                        handleToggleChecklistField({
-                          driveSharedDocCreated: Boolean(v),
-                        })
-                      }
-                    />
-                    <span>[Folder 3] Thư mục chia sẻ khách (Shared Document)</span>
-                  </label>
-                  <label className="flex items-start gap-2 cursor-pointer pt-1 border-t font-medium text-primary">
-                    <Checkbox
-                      checked={effectiveChecklist.drivePermissionsGranted}
-                      onCheckedChange={(v) =>
-                        handleToggleChecklistField({
-                          drivePermissionsGranted: Boolean(v),
-                        })
-                      }
-                    />
-                    <span>Đã phân quyền chuẩn cho AM, PM, Dev & Khách</span>
-                  </label>
-                </div>
+                {isCreateMode &&
+                  (!googleDriveUrlDraft.trim() ||
+                    !(
+                      effectiveChecklist.driveRootCreated &&
+                      effectiveChecklist.driveTeamDocCreated &&
+                      effectiveChecklist.driveSharedDocCreated &&
+                      effectiveChecklist.drivePermissionsGranted
+                    )) && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleGoToStep(1)}
+                      className="w-full h-7 text-[11px] gap-1 border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100 mt-1"
+                    >
+                      <IconArrowLeft className="size-3" />
+                      Quay lại Bước 1 gắn link Drive
+                    </Button>
+                  )}
               </div>
 
               {/* Điều kiện 2: Project Document */}
@@ -2897,15 +3493,40 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                     Tài liệu SRS / Scope chi tiết đã được gửi vào Team Document và PM phụ trách xác nhận đã đọc hiểu đúng 100% phạm vi.
                   </p>
                 </div>
-                <label className="flex items-center gap-2 rounded border bg-slate-50 p-2.5 cursor-pointer font-medium">
-                  <Checkbox
-                    checked={effectiveChecklist.pmConfirmedScope}
-                    onCheckedChange={(v) =>
-                      handleToggleChecklistField({ pmConfirmedScope: Boolean(v) })
-                    }
-                  />
-                  <span>PM đã xác nhận hiểu đúng Scope dự án</span>
-                </label>
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 rounded border bg-slate-50 p-2.5 cursor-pointer font-medium">
+                    <Checkbox
+                      checked={effectiveChecklist.pmConfirmedScope}
+                      onCheckedChange={(v) =>
+                        handleToggleChecklistField({ pmConfirmedScope: Boolean(v) })
+                      }
+                    />
+                    <span>PM đã xác nhận hiểu đúng Scope dự án</span>
+                  </label>
+                  {isCreateMode && (!effectiveChecklist.pmConfirmedScope || draftDocs.length === 0) && (
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleGoToStep(1)}
+                        className="flex-1 h-7 text-[11px] gap-1 border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
+                      >
+                        <IconArrowLeft className="size-3" />
+                        B1: Tải file SRS
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleGoToStep(2)}
+                        className="flex-1 h-7 text-[11px] gap-1 border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      >
+                        B2: Sửa Mốc
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Điều kiện 3: Timeline & Lịch Kick-off */}
@@ -2928,17 +3549,34 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                     />
                   </div>
                 </div>
-                <label className="flex items-center gap-2 rounded border bg-slate-50 p-2.5 cursor-pointer font-medium">
-                  <Checkbox
-                    checked={effectiveChecklist.kickoffTimelineConfirmed}
-                    onCheckedChange={(v) =>
-                      handleToggleChecklistField({
-                        kickoffTimelineConfirmed: Boolean(v),
-                      })
-                    }
-                  />
-                  <span>Đã có lịch Kick-off & Chốt Scope với khách</span>
-                </label>
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 rounded border bg-slate-50 p-2.5 cursor-pointer font-medium">
+                    <Checkbox
+                      checked={effectiveChecklist.kickoffTimelineConfirmed}
+                      onCheckedChange={(v) =>
+                        handleToggleChecklistField({
+                          kickoffTimelineConfirmed: Boolean(v),
+                        })
+                      }
+                    />
+                    <span>Đã có lịch Kick-off & Chốt Scope với khách</span>
+                  </label>
+                  {isCreateMode &&
+                    (!effectiveChecklist.kickoffTimelineConfirmed ||
+                      !startDate ||
+                      !expectedEndDate) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleGoToStep(1)}
+                        className="w-full h-7 text-[11px] gap-1 border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
+                      >
+                        <IconArrowLeft className="size-3" />
+                        Quay lại Bước 1 sửa ngày HĐ
+                      </Button>
+                    )}
+                </div>
               </div>
 
               {/* Điều kiện 4: Handover Estimate */}
@@ -2957,18 +3595,34 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
                     </strong>
                   </div>
                 </div>
-                <label className="flex items-center gap-2 rounded border bg-slate-50 p-2.5 cursor-pointer font-medium">
-                  <Checkbox
-                    checked={effectiveChecklist.handoverEstimateConfirmed}
-                    onCheckedChange={(v) =>
-                      handleToggleChecklistField({
-                        handoverEstimateConfirmed: Boolean(v),
-                        handoverEstimateMandays: 0,
-                      })
-                    }
-                  />
-                  <span>PM đã cộng đủ thời gian Bàn giao / HDSD</span>
-                </label>
+                <div className="space-y-1.5">
+                  <label className="flex items-center gap-2 rounded border bg-slate-50 p-2.5 cursor-pointer font-medium">
+                    <Checkbox
+                      checked={effectiveChecklist.handoverEstimateConfirmed}
+                      onCheckedChange={(v) =>
+                        handleToggleChecklistField({
+                          handoverEstimateConfirmed: Boolean(v),
+                          handoverEstimateMandays: 0,
+                        })
+                      }
+                    />
+                    <span>PM đã cộng đủ thời gian Bàn giao / HDSD</span>
+                  </label>
+                  {isCreateMode &&
+                    (!effectiveChecklist.handoverEstimateConfirmed ||
+                      totalScopeEstimatedMd <= 0) && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleGoToStep(2)}
+                        className="w-full h-7 text-[11px] gap-1 border-amber-300 bg-amber-50/70 text-amber-900 hover:bg-amber-100"
+                      >
+                        <IconArrowLeft className="size-3" />
+                        Quay lại Bước 2 nhập Estimate (MD)
+                      </Button>
+                    )}
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -3006,14 +3660,19 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
           <span>
             Bước <strong className="text-slate-900">{wizardStep}</strong> / 3
           </span>
-          {wizardStep === 2 && totalScopeLimitMd > allowedCreateMaxMandays && (
-            <span className="rounded bg-red-50 border border-red-200 px-2 py-0.5 text-[11px] font-medium text-red-700">
-              Tổng Limit vượt trần Credit Y ({totalScopeLimitMd}/{allowedCreateMaxMandays} MD)
+          {wizardStep === 1 && !isStep1Valid && (
+            <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+              Cần nhập đủ: {step1MissingReasons.join(", ")}
             </span>
           )}
-          {wizardStep === 3 && totalInstallmentPercent !== 100 && (
+          {wizardStep === 2 && !isStep2Valid && (
             <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-              Tổng đợt thanh toán cần đủ 100% (hiện tại {totalInstallmentPercent}%)
+              Cần hoàn thành: {step2MissingReasons.join(", ")}
+            </span>
+          )}
+          {wizardStep === 3 && !isStep3Valid && (
+            <span className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+              Cần hoàn thành: {step3MissingReasons.join(", ")}
             </span>
           )}
         </div>
@@ -3023,9 +3682,21 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
             <Button
               type="button"
               size="sm"
+              disabled={wizardStep === 1 ? !isStep1Valid : !isStep2Valid}
+              title={
+                wizardStep === 1 && !isStep1Valid
+                  ? `Cần hoàn thành Bước 1 (thiếu: ${step1MissingReasons.join(", ")})`
+                  : wizardStep === 2 && !isStep2Valid
+                    ? `Cần hoàn thành Bước 2 (thiếu: ${step2MissingReasons.join(", ")})`
+                    : undefined
+              }
               onClick={handleNextStep}
               className="h-9 text-xs gap-1.5 bg-primary hover:bg-primary/90 text-white px-4"
             >
+              {(wizardStep === 1 && !isStep1Valid) ||
+              (wizardStep === 2 && !isStep2Valid) ? (
+                <IconLock className="size-3.5" />
+              ) : null}
               {wizardStep === 1
                 ? "Tiếp theo: Mốc bàn giao & Tài chính"
                 : "Tiếp theo: Đợt thanh toán & Rà soát"}
@@ -3035,11 +3706,20 @@ export function PreProjectSetupView({ mode = "detail" }: PreProjectSetupViewProp
             <Button
               type="button"
               size="sm"
-              disabled={createContractMutation.isPending}
+              disabled={!isStep3Valid || createContractMutation.isPending}
+              title={
+                !isStep3Valid
+                  ? `Cần hoàn thành Bước 3 (thiếu: ${step3MissingReasons.join(", ")})`
+                  : undefined
+              }
               onClick={handleCreateContractSubmit}
               className="h-9 text-xs gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white px-4"
             >
-              <IconDeviceFloppy className="size-4" />
+              {!isStep3Valid ? (
+                <IconLock className="size-4" />
+              ) : (
+                <IconDeviceFloppy className="size-4" />
+              )}
               {createContractMutation.isPending
                 ? "Đang khởi tạo..."
                 : "Hoàn tất & Lưu Hợp Đồng"}

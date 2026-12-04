@@ -1,7 +1,7 @@
 const bcrypt = require('bcrypt');
 const HttpStatus = require('../../utils/http-status');
 const ApiError = require('../../utils/api-error');
-const { ROLES } = require('../../domain/constants/roles');
+const { ROLES, hasAnyRole } = require('../../domain/constants/roles');
 
 class ChangePassword {
     constructor({ userRepository, auditLogRepository, logger }) {
@@ -26,7 +26,7 @@ class ChangePassword {
                 throw new ApiError(HttpStatus.NOT_FOUND, 'Không tìm thấy tài khoản người dùng');
             }
 
-            if (user.role !== ROLES.ADMIN) {
+            if (!hasAnyRole(user, [ROLES.ADMIN])) {
                 throw new ApiError(
                     HttpStatus.FORBIDDEN,
                     'Chỉ tài khoản ADMIN mới có quyền đổi mật khẩu',

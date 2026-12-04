@@ -1,4 +1,10 @@
-const { ROLES } = require('../constants/roles');
+const { ROLES, hasAnyRole, isPmOnlyRole } = require('../constants/roles');
+
+function exact2(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 0;
+  return Number(num.toFixed(2));
+}
 
 /**
  * Tính phân tách VAT từ danh sách Scope Items.
@@ -8,9 +14,11 @@ const { ROLES } = require('../constants/roles');
 function computeTaxBreakdownFromItems(scopeItems = [], contractVatRatePercent = undefined) {
   if (contractVatRatePercent !== undefined && contractVatRatePercent !== null) {
     const rate = Math.min(100, Math.max(0, Number(contractVatRatePercent) || 0));
-    const totalBeforeVat = scopeItems.reduce(
-      (sum, item) => sum + Math.max(0, Math.round(Number(item.amount_before_vat || 0))),
-      0
+    const totalBeforeVat = exact2(
+      scopeItems.reduce(
+        (sum, item) => sum + Math.max(0, exact2(item.amount_before_vat)),
+        0
+      )
     );
     if (rate === 0) {
       return {
@@ -27,7 +35,7 @@ function computeTaxBreakdownFromItems(scopeItems = [], contractVatRatePercent = 
         dominantVatRatePercent: 0,
       };
     }
-    const vatTaxTotal = Math.round((totalBeforeVat * rate) / 100);
+    const vatTaxTotal = exact2((totalBeforeVat * rate) / 100);
     return {
       nonVatTotal: 0,
       vat8Base: rate === 8 ? totalBeforeVat : 0,
@@ -36,7 +44,7 @@ function computeTaxBreakdownFromItems(scopeItems = [], contractVatRatePercent = 
       vat10Tax: rate === 10 ? vatTaxTotal : 0,
       vatTaxableBaseTotal: totalBeforeVat,
       vatTaxTotal,
-      grandTotalWithTax: totalBeforeVat + vatTaxTotal,
+      grandTotalWithTax: exact2(totalBeforeVat + vatTaxTotal),
       hasVatItems: totalBeforeVat > 0,
       hasNonVatItems: false,
       dominantVatRatePercent: rate,
@@ -48,22 +56,22 @@ function computeTaxBreakdownFromItems(scopeItems = [], contractVatRatePercent = 
   let vat10Base = 0;
 
   for (const item of scopeItems) {
-    const amount = Math.max(0, Math.round(Number(item.amount_before_vat || 0)));
+    const amount = Math.max(0, exact2(item.amount_before_vat));
     const cat = item.vat_category || 'NON_VAT';
     if (cat === 'VAT_8') {
-      vat8Base += amount;
+      vat8Base = exact2(vat8Base + amount);
     } else if (cat === 'VAT_10') {
-      vat10Base += amount;
+      vat10Base = exact2(vat10Base + amount);
     } else {
-      nonVatTotal += amount;
+      nonVatTotal = exact2(nonVatTotal + amount);
     }
   }
 
-  const vat8Tax = Math.round(vat8Base * 0.08);
-  const vat10Tax = Math.round(vat10Base * 0.1);
-  const vatTaxableBaseTotal = vat8Base + vat10Base;
-  const vatTaxTotal = vat8Tax + vat10Tax;
-  const grandTotalWithTax = nonVatTotal + vatTaxableBaseTotal + vatTaxTotal;
+  const vat8Tax = exact2(vat8Base * 0.08);
+  const vat10Tax = exact2(vat10Base * 0.1);
+  const vatTaxableBaseTotal = exact2(vat8Base + vat10Base);
+  const vatTaxTotal = exact2(vat8Tax + vat10Tax);
+  const grandTotalWithTax = exact2(nonVatTotal + vatTaxableBaseTotal + vatTaxTotal);
 
   return {
     nonVatTotal,
@@ -93,15 +101,15 @@ function computeContractCredit({
   riskReservePercent = 0,
   standardMandayRate = 2500000,
 }) {
-  const baseVal = Math.max(0, Math.round(Number(baseContractValue) || 0));
-  const fixedCost = Math.max(0, Math.round(Number(fixedCostAllocation) || 0));
-  const commission = Math.max(0, Math.round(Number(salesCommissionAmount) || 0));
+  const baseVal = Math.max(0, exact2(baseContractValue));
+  const fixedCost = Math.max(0, exact2(fixedCostAllocation));
+  const commission = Math.max(0, exact2(salesCommissionAmount));
   const riskPct = Math.min(100, Math.max(0, Number(riskReservePercent) || 0));
-  const rate = Math.max(1, Math.round(Number(standardMandayRate) || 2500000));
+  const rate = Math.max(0.01, Number(Number(standardMandayRate || 2500000).toFixed(4)));
 
-  const riskReserveAmount = Math.round((baseVal * riskPct) / 100);
-  const creditY = Math.max(0, baseVal - (fixedCost + commission + riskReserveAmount));
-  const initialMaxMandays = Math.floor(creditY / rate);
+  const riskReserveAmount = exact2((baseVal * riskPct) / 100);
+  const creditY = Math.max(0, exact2(baseVal - (fixedCost + commission + riskReserveAmount)));
+  const initialMaxMandays = exact2(creditY / rate);
 
   return {
     baseContractValue: baseVal,
@@ -116,10 +124,10 @@ function computeContractCredit({
  */
 function computeInstallmentVatParts({ percentage = 0, taxBreakdown }) {
   const pct = Math.min(100, Math.max(0, Number(percentage) || 0));
-  const nonVatBase = Math.round(((taxBreakdown.nonVatTotal || 0) * pct) / 100);
-  const vatTaxableBase = Math.round(((taxBreakdown.vatTaxableBaseTotal || 0) * pct) / 100);
-  const vatTaxAmount = Math.round(((taxBreakdown.vatTaxTotal || 0) * pct) / 100);
-  const amountTotal = nonVatBase + vatTaxableBase + vatTaxAmount;
+  const nonVatBase = exact2(((taxBreakdown.nonVatTotal || 0) * pct) / 100);
+  const vatTaxableBase = exact2(((taxBreakdown.vatTaxableBaseTotal || 0) * pct) / 100);
+  const vatTaxAmount = exact2(((taxBreakdown.vatTaxTotal || 0) * pct) / 100);
+  const amountTotal = exact2(nonVatBase + vatTaxableBase + vatTaxAmount);
 
   let vatRateHint = 'NON_VAT';
   if (vatTaxableBase > 0 && nonVatBase > 0) {
@@ -189,14 +197,14 @@ function stripFinancialFieldsForRole(contract, role) {
   if (!contract) return contract;
   const clone = { ...contract };
 
-  if (role !== ROLES.ADMIN && role !== ROLES.BOD) {
+  if (!hasAnyRole(role, [ROLES.ADMIN, ROLES.BOD])) {
     clone.fixed_cost_allocation = null;
     clone.sales_commission_amount = null;
     clone.risk_reserve_percent = null;
     clone.risk_reserve_amount = null;
   }
 
-  if (role === ROLES.PM) {
+  if (isPmOnlyRole(role)) {
     clone.base_contract_value = null;
     clone.approved_upsell_value = null;
     clone.am_allocation_vnd = null;
@@ -260,25 +268,25 @@ function computeTotalContractCreditAndRate({
   upsellAddedMandays = 0,
   fallbackMandayRate = 2500000,
 }) {
-  const baseVal = Math.max(0, Math.round(Number(baseContractValue) || 0));
-  const upsellVal = Math.max(0, Math.round(Number(approvedUpsellValue) || 0));
-  const fixedCost = Math.max(0, Math.round(Number(fixedCostAllocation) || 0));
-  const commission = Math.max(0, Math.round(Number(salesCommissionAmount) || 0));
+  const baseVal = Math.max(0, exact2(baseContractValue));
+  const upsellVal = Math.max(0, exact2(approvedUpsellValue));
+  const fixedCost = Math.max(0, exact2(fixedCostAllocation));
+  const commission = Math.max(0, exact2(salesCommissionAmount));
   const riskPct = Math.min(100, Math.max(0, Number(riskReservePercent) || 0));
 
-  const baseRiskReserve = Math.round((baseVal * riskPct) / 100);
-  const baseCreditY = Math.max(0, baseVal - (fixedCost + commission + baseRiskReserve));
-  const upsellCreditY = Math.round(upsellVal * (1 - riskPct / 100));
-  const totalCreditY = baseCreditY + upsellCreditY;
+  const baseRiskReserve = exact2((baseVal * riskPct) / 100);
+  const baseCreditY = Math.max(0, exact2(baseVal - (fixedCost + commission + baseRiskReserve)));
+  const upsellCreditY = exact2(upsellVal * (1 - riskPct / 100));
+  const totalCreditY = exact2(baseCreditY + upsellCreditY);
 
-  const totalLimit = Math.max(0, Number(totalLimitMandays) || 0);
-  const upsellMd = Math.max(0, Number(upsellAddedMandays) || 0);
-  const initialMaxMandays = Math.max(0, Math.round(totalLimit - upsellMd));
+  const totalLimit = Math.max(0, exact2(totalLimitMandays));
+  const upsellMd = Math.max(0, exact2(upsellAddedMandays));
+  const initialMaxMandays = Math.max(0, exact2(totalLimit - upsellMd));
 
   const dynamicMandayRate =
     totalCreditY > 0 && totalLimit > 0
-      ? Math.max(100000, Math.floor(totalCreditY / totalLimit))
-      : Math.max(100000, Math.round(Number(fallbackMandayRate) || 2500000));
+      ? exact2(totalCreditY / totalLimit)
+      : Math.max(0, exact2(fallbackMandayRate || 2500000));
 
   return {
     baseCreditY,
@@ -309,8 +317,8 @@ function resolvePostFinishBonusState({
     Boolean(bonusDisbursedAt);
 
   if (wasPreviouslyDisbursed) {
-    const paidVnd = Math.max(0, Math.round(Number(previousPaidAmount) || 0));
-    const nextBonusVnd = Math.max(0, Math.round(Number(computedBonusVnd) || 0));
+    const paidVnd = Math.max(0, exact2(previousPaidAmount));
+    const nextBonusVnd = Math.max(0, exact2(computedBonusVnd));
     return {
       bonusPayoutStatus: nextBonusVnd < paidVnd ? 'CLAWBACK_PENDING' : 'DISBURSED',
       bonusPaidAmount: paidVnd,
@@ -319,7 +327,7 @@ function resolvePostFinishBonusState({
 
   return {
     bonusPayoutStatus: surplusMandays > 0 && allLinkedPaid ? 'ELIGIBLE' : 'LOCKED',
-    bonusPaidAmount: Math.max(0, Math.round(Number(computedBonusVnd) || 0)),
+    bonusPaidAmount: Math.max(0, exact2(computedBonusVnd)),
   };
 }
 

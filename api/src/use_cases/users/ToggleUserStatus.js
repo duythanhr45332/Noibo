@@ -1,6 +1,6 @@
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { ROLES } = require('../../domain/constants/roles');
+const { ROLES, hasAnyRole } = require('../../domain/constants/roles');
 
 class ToggleUserStatus {
   constructor({ userRepository, auditLogRepository, logger }) {
@@ -31,7 +31,7 @@ class ToggleUserStatus {
       );
     }
 
-    if (!is_active && existing.role === ROLES.ADMIN && existing.is_active) {
+    if (!is_active && hasAnyRole(existing, [ROLES.ADMIN]) && existing.is_active) {
       const adminCount = await this.userRepository.countActiveByRole(ROLES.ADMIN);
       if (adminCount <= 1) {
         throw new ApiError(

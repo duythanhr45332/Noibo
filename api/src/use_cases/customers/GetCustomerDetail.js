@@ -1,6 +1,6 @@
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { ROLES } = require('../../domain/constants/roles');
+const { isPmOnlyRole } = require('../../domain/constants/roles');
 
 class GetCustomerDetail {
   constructor({ customerRepository }) {
@@ -13,7 +13,7 @@ class GetCustomerDetail {
       throw new ApiError(HttpStatus.NOT_FOUND, 'Không tìm thấy khách hàng', 'customerId');
     }
 
-    if (actorRole === ROLES.PM) {
+    if (isPmOnlyRole(actorRole)) {
       return {
         ...customer,
         total_contract_value: null,

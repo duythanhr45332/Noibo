@@ -1,4 +1,4 @@
-const { ROLES } = require('../../domain/constants/roles');
+const { isPmOnlyRole } = require('../../domain/constants/roles');
 
 class ListCustomers {
   constructor({ customerRepository }) {
@@ -12,7 +12,7 @@ class ListCustomers {
       search,
     });
 
-    if (actorRole === ROLES.PM) {
+    if (isPmOnlyRole(actorRole)) {
       result.items = result.items.map((item) => ({
         ...item,
         total_contract_value: null,

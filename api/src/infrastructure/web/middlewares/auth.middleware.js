@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const db = require('../../../config/database');
 const { getJwtSecret, JWT_ALGORITHM } = require('../../../config/jwt');
+const { normalizeRoles, getPrimaryRole, ROLES } = require('../../../domain/constants/roles');
 const logger = require('../../../utils/logger');
 
 /**
@@ -67,7 +68,7 @@ const authMiddleware = async (req, res, next) => {
     }
 
     const query = `
-      SELECT user_id, username, full_name, role, is_active, deleted_at
+      SELECT user_id, username, full_name, role, roles, is_active, deleted_at
       FROM users
       WHERE user_id = $1
     `;
@@ -106,13 +107,19 @@ const authMiddleware = async (req, res, next) => {
       });
     }
 
+    const userRoles = normalizeRoles(
+      Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : user.role,
+      ROLES.AM
+    );
+
     req.user = {
       sub: user.user_id,
       id: user.user_id,
       user_id: user.user_id,
       username: user.username,
       full_name: user.full_name,
-      role: user.role,
+      role: getPrimaryRole(userRoles, ROLES.AM),
+      roles: userRoles,
     };
 
     next();

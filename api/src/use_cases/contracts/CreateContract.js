@@ -1,6 +1,6 @@
 const ApiError = require('../../utils/api-error');
 const HttpStatus = require('../../utils/http-status');
-const { ROLES } = require('../../domain/constants/roles');
+const { ROLES, hasAnyRole } = require('../../domain/constants/roles');
 const {
   computeTaxBreakdownFromItems,
   computeContractCredit,
@@ -25,6 +25,19 @@ class CreateContract {
       );
     }
 
+    for (let i = 0; i < payload.scope_items.length; i += 1) {
+      const item = payload.scope_items[i];
+      const sDate = item.start_date ? String(item.start_date).trim().slice(0, 10) : '';
+      const dDate = item.due_date ? String(item.due_date).trim().slice(0, 10) : '';
+      if (sDate && dDate && dDate < sDate) {
+        throw new ApiError(
+          HttpStatus.BAD_REQUEST,
+          `Mốc ${item.code || `#${i + 1}`}: Hạn bàn giao (Đến ngày) không được nhỏ hơn Ngày bắt đầu`,
+          `scope_items.${i}.due_date`
+        );
+      }
+    }
+
     if (this.customerRepository) {
       const cust = await this.customerRepository.findById(payload.customer_id);
       if (!cust) {
@@ -32,12 +45,12 @@ class CreateContract {
       }
     }
 
-    const canSetFinancialAllocation = [
+    const canSetFinancialAllocation = hasAnyRole(actorRole, [
       ROLES.ADMIN,
       ROLES.BOD,
       ROLES.AM,
       ROLES.ACCOUNTANT,
-    ].includes(actorRole);
+    ]);
 
     const fixedCostAllocation = canSetFinancialAllocation
       ? Math.max(0, Number(payload.fixed_cost_allocation || 0))
@@ -61,12 +74,12 @@ class CreateContract {
       riskReservePercent,
       standardMandayRate: payload.standard_manday_rate || 2500000,
     });
-    // Nếu caller không truyền cứng đơn giá MD mà có tổng Limit > 0 -> tự chia đơn giá động = floor(Credit Y / Tổng Limit)
+    // Nếu caller không truyền cứng đơn giá MD mà có tổng Limit > 0 -> tự chia đơn giá động = Credit Y / Tổng Limit (không làm tròn số nguyên)
     const effectiveMandayRate =
       payload.standard_manday_rate !== undefined && payload.standard_manday_rate !== null
-        ? Number(payload.standard_manday_rate)
+        ? Number(Number(payload.standard_manday_rate).toFixed(4))
         : totalScopeLimit > 0 && baseCredit.creditY > 0
-          ? Math.max(100000, Math.floor(baseCredit.creditY / totalScopeLimit))
+          ? Number((baseCredit.creditY / totalScopeLimit).toFixed(2))
           : 2500000;
     const credit = computeContractCredit({
       baseContractValue: tax.grandTotalWithTax,
